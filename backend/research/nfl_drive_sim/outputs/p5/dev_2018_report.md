@@ -1,18 +1,22 @@
 # P5 player layer, 2018 dev
 
-The current player model is `backend/app.services/player_opportunity_model.py`, version `player-opp-v1`.
+The current player model is `backend/app/services/player_opportunity_model.py`, version `player-opp-v1`.
 It projects QB, RB, WR, and TE.
 The stat lines are attempts, completions, passing yards, carries, rushing yards,
 targets, receptions, and receiving yards, on the quantile grid
 0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95.
-A market-blind replay is `prepare_weekly`, `player_profiles`, and `project`
-with the sim's own mean points and mean margin passed in.
-The module does not download odds.
-Its team-volume coefficients were fit with a spread and implied points as inputs,
-and the service layer can shift quantiles toward a prop anchor.
-This run does not call that module, the anchor path, or a prop price.
+A market-blind replay calls `prepare_weekly`, `player_profiles`, `team_volume_ewm`,
+`project`, and `mean_from_quantiles`, with the sim mean points and the sim mean margin.
+The player model does not download odds.
+Its shipped team-volume coefficients were fit with a spread and implied points.
+The service layer can shift quantiles toward a prop anchor.
+This 2018 dev run does not call the player model. The replay does.
+The replay does not call the anchor path or a prop price.
 
-Fit history is 2015-2017. The only scored season is 2018 regular season.
+Share half-lives are the player-opp-v1 constants: targets 4 games, carries 2, attempts 3.
+The team-volume half-life is 6 games. Those constants were not estimated on 2015-17.
+The 2015-17 window estimates the noise scales only.
+The only scored season is 2018 regular season.
 The yards-per-play layer is off. Player sums match the team totals in each draw.
 
 Games 256, dropped 0, drop rate 0.0.

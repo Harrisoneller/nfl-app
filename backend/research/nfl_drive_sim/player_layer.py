@@ -26,6 +26,37 @@ STAT_LINES = {
 SHARE_HALF_LIFE = {"targets": 4.0, "carries": 2.0, "attempts": 3.0}
 
 
+def residual_noise(panel: pd.DataFrame) -> dict[str, float]:
+    """Sample sd of pre-week share and log-efficiency residuals. No simulation."""
+    scales = {}
+    for key, actual, prior in (
+        ("att_sh", "attempts", "att_sh"),
+        ("car_sh", "carries", "car_sh"),
+        ("tgt_sh", "targets", "tgt_sh"),
+    ):
+        team = panel.groupby(["game_id", "team"], sort=False)[actual].transform("sum")
+        share = np.divide(panel[actual], team, out=np.zeros(len(panel)), where=team.to_numpy() > 0)
+        scales[key] = float((share - panel[prior]).std(ddof=1))
+    for key, actual, count_name, prior in (
+        ("ypa", "passing_yards", "attempts", "ypa"),
+        ("ypc", "rushing_yards", "carries", "ypc"),
+        ("ypt", "receiving_yards", "targets", "ypt"),
+        ("comp", "completions", "attempts", "comp"),
+        ("cr", "receptions", "targets", "cr"),
+    ):
+        count = panel[count_name].to_numpy(dtype=float)
+        rate = np.divide(panel[actual], count, out=np.zeros(len(panel)), where=count > 0)
+        prior_rate = panel[prior].to_numpy(dtype=float)
+        if key in {"comp", "cr"}:
+            gap = rate - prior_rate
+            scales[key] = float(np.std(gap[count >= 5], ddof=1))
+        else:
+            ok = (count >= 5) & (rate > 0) & (prior_rate > 0)
+            gap = np.log(rate[ok]) - np.log(prior_rate[ok])
+            scales[key] = float(np.std(gap, ddof=1))
+    return scales
+
+
 def rows_before_kickoff(frame: pd.DataFrame, cutoff) -> pd.DataFrame:
     """Player or team rows strictly before ``cutoff``."""
     kicks = pd.to_datetime(frame["kickoff_et"], utc=True)
@@ -145,10 +176,29 @@ def _within_cap(raw: np.ndarray, cap: np.ndarray) -> np.ndarray:
     return alloc
 
 
+def _noisy_share(base: np.ndarray, mask: np.ndarray, n: int, rng, sigma: float) -> np.ndarray:
+    """Share weights. Noise is additive, then clipped. ``mask`` keeps the position."""
+    weights = np.broadcast_to(base, (n, base.shape[0])).copy()
+    if rng is not None and sigma > 0:
+        weights = weights + rng.normal(0.0, sigma, size=weights.shape)
+    weights = np.clip(weights, 0.0, None)
+    return np.where(mask, weights, 0.0)
+
+
+def _noisy_rate(base: np.ndarray, n: int, rng, sigma: float, log: bool) -> np.ndarray:
+    rates = np.broadcast_to(np.asarray(base, dtype=float), (n, len(base))).copy()
+    if rng is not None and sigma > 0:
+        shock = rng.normal(0.0, sigma, size=rates.shape)
+        rates = rates * np.exp(shock) if log else np.clip(rates + shock, 0.0, 1.0)
+    return rates
+
+
 def allocate_team(
     plays: np.ndarray,
     roster: pd.DataFrame,
     rates: dict[str, float],
+    rng: np.random.Generator | None = None,
+    noise: dict[str, float] | None = None,
 ) -> dict[str, dict[str, np.ndarray]]:
     """Split one team's simulated plays. Player sums equal the team totals."""
     plays = np.asarray(plays, dtype=int)
@@ -156,6 +206,7 @@ def allocate_team(
     if roster is None or len(roster) == 0 or n == 0:
         return {}
     roster = roster.reset_index(drop=True)
+    noise = noise or {}
     pass_rate = float(np.clip(rates.get("pass_rate", 0.58), 0.05, 0.95))
     sack_rate = float(np.clip(rates.get("sack_rate", 0.06), 0.0, 0.20))
     attempts = np.clip(np.rint(plays * pass_rate).astype(int), 0, plays)
@@ -164,17 +215,29 @@ def allocate_team(
     targets = attempts - sacks
     ids = roster["player_id"].astype(str).tolist()
     pos = roster["position"].astype(str).to_numpy()
-    att = largest_remainder(np.where(pos == "QB", roster["att_sh"].to_numpy(dtype=float), 0.0), attempts)
-    car = largest_remainder(np.where(pos == "RB", roster["car_sh"].to_numpy(dtype=float), 0.0), carries)
+    att = largest_remainder(
+        _noisy_share(roster["att_sh"].to_numpy(dtype=float), pos == "QB", n, rng, float(noise.get("att_sh", 0.0))),
+        attempts,
+    )
+    car = largest_remainder(
+        _noisy_share(roster["car_sh"].to_numpy(dtype=float), pos == "RB", n, rng, float(noise.get("car_sh", 0.0))),
+        carries,
+    )
     skill = np.isin(pos, ["RB", "WR", "TE"])
-    tgt = largest_remainder(np.where(skill, roster["tgt_sh"].to_numpy(dtype=float), 0.0), targets)
-    comp_rate = np.clip(roster["comp"].to_numpy(dtype=float), 0.0, 1.0)
-    catch_rate = np.clip(roster["cr"].to_numpy(dtype=float), 0.0, 1.0)
+    tgt = largest_remainder(
+        _noisy_share(roster["tgt_sh"].to_numpy(dtype=float), skill, n, rng, float(noise.get("tgt_sh", 0.0))),
+        targets,
+    )
+    comp_rate = _noisy_rate(np.clip(roster["comp"].to_numpy(dtype=float), 0.0, 1.0), n, rng, float(noise.get("comp", 0.0)), False)
+    catch_rate = _noisy_rate(np.clip(roster["cr"].to_numpy(dtype=float), 0.0, 1.0), n, rng, float(noise.get("cr", 0.0)), False)
     completions = _within_cap(att * comp_rate, att)
     receptions = _within_cap(tgt * catch_rate, tgt)
-    pass_yd = att * np.clip(roster["ypa"].to_numpy(dtype=float), 0.0, None)
-    rush_yd = car * np.clip(roster["ypc"].to_numpy(dtype=float), 0.0, None)
-    rec_yd = tgt * np.clip(roster["ypt"].to_numpy(dtype=float), 0.0, None)
+    ypa = _noisy_rate(np.clip(roster["ypa"].to_numpy(dtype=float), 0.0, None), n, rng, float(noise.get("ypa", 0.0)), True)
+    ypc = _noisy_rate(np.clip(roster["ypc"].to_numpy(dtype=float), 0.0, None), n, rng, float(noise.get("ypc", 0.0)), True)
+    ypt = _noisy_rate(np.clip(roster["ypt"].to_numpy(dtype=float), 0.0, None), n, rng, float(noise.get("ypt", 0.0)), True)
+    pass_yd = att * ypa
+    rush_yd = car * ypc
+    rec_yd = tgt * ypt
     ptd_rate = np.clip(roster["ptd"].to_numpy(dtype=float), 0.0, None)
     rutd_rate = np.clip(roster["rutd"].to_numpy(dtype=float), 0.0, None)
     retd_rate = np.clip(roster["retd"].to_numpy(dtype=float), 0.0, None)

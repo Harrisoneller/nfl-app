@@ -22,6 +22,13 @@ from .p2_data import qb_game_table, team_game_table
 from .p3_features import _depth_charts, _schedule
 from .p3_sources import DERIVED
 from .player_layer import POSITIONS, STAT_LINES, allocate_team, summarize_player
+from .player_layer_config import (
+    LEAGUE_DEFAULTS as DEFAULTS,
+)
+from .player_layer_config import (
+    SHARE_HALF_LIFE,
+    TEAM_VOLUME_HALF_LIFE,
+)
 from .priors import with_priors
 from .run_p2 import _attach_opponent_defense, _card
 from .run_p3 import assign_quarterbacks, load_game_set
@@ -52,16 +59,6 @@ URLS = {
     "stats_player_week_2026.parquet": (
         "https://github.com/nflverse/nflverse-data/releases/download/stats_player/stats_player_week_2026.parquet"
     ),
-}
-DEFAULTS = {
-    "QB": {"att_sh": 1.0, "car_sh": 0.0, "tgt_sh": 0.0, "ypa": 7.1, "comp": 0.64, "ptd": 0.045,
-           "ypc": 4.3, "ypt": 7.6, "cr": 0.65, "rutd": 0.03, "retd": 0.04},
-    "RB": {"att_sh": 0.0, "car_sh": 0.05, "tgt_sh": 0.04, "ypa": 7.1, "comp": 0.64, "ptd": 0.045,
-           "ypc": 4.3, "ypt": 6.5, "cr": 0.72, "rutd": 0.03, "retd": 0.03},
-    "WR": {"att_sh": 0.0, "car_sh": 0.0, "tgt_sh": 0.04, "ypa": 7.1, "comp": 0.64, "ptd": 0.045,
-           "ypc": 4.3, "ypt": 8.0, "cr": 0.63, "rutd": 0.03, "retd": 0.04},
-    "TE": {"att_sh": 0.0, "car_sh": 0.0, "tgt_sh": 0.04, "ypa": 7.1, "comp": 0.64, "ptd": 0.045,
-           "ypc": 4.3, "ypt": 7.4, "cr": 0.68, "rutd": 0.03, "retd": 0.04},
 }
 
 
@@ -153,9 +150,9 @@ def _post_state(panel: pd.DataFrame) -> pd.DataFrame:
     """State after each player-game. A later lookup keeps kickoffs strictly before the cutoff."""
     rows = []
     share_spec = (
-        ("targets", "team_targets", 4.0, "tgt_sh"),
-        ("carries", "team_carries", 2.0, "car_sh"),
-        ("attempts", "team_attempts", 3.0, "att_sh"),
+        ("targets", "team_targets", SHARE_HALF_LIFE["targets"], "tgt_sh"),
+        ("carries", "team_carries", SHARE_HALF_LIFE["carries"], "car_sh"),
+        ("attempts", "team_attempts", SHARE_HALF_LIFE["attempts"], "att_sh"),
     )
     rate_spec = (
         ("receiving_yards", "targets", "ypt", 7.6),
@@ -177,7 +174,9 @@ def _post_state(panel: pd.DataFrame) -> pd.DataFrame:
         for num, den, name, default in rate_spec:
             numerator = part[num].rolling(24, min_periods=1).sum().to_numpy(dtype=float)
             denominator = part[den].rolling(24, min_periods=1).sum().to_numpy(dtype=float)
-            out[name] = np.where(denominator > 0, numerator / denominator, default)
+            out[name] = np.divide(
+                numerator, denominator, out=np.full(len(part), default), where=denominator > 0,
+            )
         rows.append(out)
     if not rows:
         return pd.DataFrame()
@@ -195,10 +194,11 @@ def _lookup(index: dict[str, pd.DataFrame], player_id: str, cutoff) -> pd.Series
     part = index.get(str(player_id))
     if part is None or len(part) == 0:
         return None
-    kicks = pd.to_datetime(part["kickoff_et"], utc=True).astype("int64").to_numpy()
+    kicks = pd.to_datetime(part["kickoff_et"], utc=True)
     limit = pd.Timestamp(cutoff)
     limit = limit.tz_convert("UTC") if limit.tzinfo else limit.tz_localize("UTC")
-    end = int(np.searchsorted(kicks, limit.value, side="left"))
+    # Compare timestamps directly. Integer epochs are not a stable unit.
+    end = int(kicks.searchsorted(limit, side="left"))
     if end == 0:
         return None
     return part.iloc[end - 1]
@@ -215,10 +215,12 @@ def _team_rates(panel: pd.DataFrame) -> dict[str, pd.DataFrame]:
         part = part.sort_values("kickoff_et").reset_index(drop=True)
         volume = np.clip(part["team_attempts"].to_numpy(float) + part["team_carries"].to_numpy(float), 1, None)
         part = part.copy()
-        part["pass_rate"] = pd.Series(part["team_attempts"].to_numpy(float) / volume).ewm(halflife=6.0, min_periods=1).mean().to_numpy()
+        part["pass_rate"] = pd.Series(part["team_attempts"].to_numpy(float) / volume).ewm(
+            halflife=TEAM_VOLUME_HALF_LIFE, min_periods=1,
+        ).mean().to_numpy()
         part["sack_rate"] = pd.Series(
             part["team_sacks"].to_numpy(float) / np.clip(part["team_attempts"].to_numpy(float), 1, None)
-        ).ewm(halflife=6.0, min_periods=1).mean().to_numpy()
+        ).ewm(halflife=TEAM_VOLUME_HALF_LIFE, min_periods=1).mean().to_numpy()
         index[str(team)] = part
     return index
 
@@ -389,7 +391,6 @@ def run() -> None:
     metrics["eligible_sha256"] = _sha(eligible_path)
     (OUT / "dev_2018_metrics.json").write_text(json.dumps(metrics, indent=2, sort_keys=True) + "\n")
     _write_report(metrics)
-    _write_prereg(metrics, eligible)
     _write_manifest()
     print("p5 done", metrics["reconciliation_max_abs"], metrics["dev_player_games"], flush=True)
 
@@ -441,7 +442,7 @@ def _eligible(panel, primary, state, cuts) -> pd.DataFrame:
     return frame.sort_values(["season", "week", "game_id", "player_id"]).reset_index(drop=True)
 
 
-def _eval_2018(dev, featured, qbs, charts, state, rates, cuts, panel):
+def _eval_2018(dev, featured, qbs, charts, state, rates, cuts, panel, noise=None):
     actual = panel[panel["season"].eq(2018) & panel["season_type"].eq("REG")].copy()
     actual_index = {}
     for rec in actual.itertuples(index=False):
@@ -450,7 +451,7 @@ def _eval_2018(dev, featured, qbs, charts, state, rates, cuts, panel):
     rows = []
     recon = 0.0
     dropped = 0
-    coverage = {stat: {"n": 0, "p80": 0, "p90": 0, "abs_err": []} for stat in _pinned_stats()}
+    coverage = {stat: {"n": 0, "p50": 0, "p80": 0, "p90": 0, "abs_err": []} for stat in _pinned_stats()}
     share_err = {name: [] for name in ("attempts", "carries", "targets")}
     by_week: dict[int, list[dict[str, float]]] = {}
     for game in dev.sort_values(["week", "game_id"]).itertuples(index=False):
@@ -464,6 +465,7 @@ def _eval_2018(dev, featured, qbs, charts, state, rates, cuts, panel):
         if pd.to_datetime(game.kickoff_et, utc=True) < cutoff:
             raise RuntimeError(f"{gid} is not strictly at or after the week cutoff")
         draw = simulate_game(card, cfg.N_SIMS, np.random.default_rng(sim_seed(gid)))
+        noise_rng = None if noise is None else np.random.default_rng(sim_seed(gid) + 1)
         failed = False
         side_rows = []
         for team, qb, plays in (
@@ -474,7 +476,11 @@ def _eval_2018(dev, featured, qbs, charts, state, rates, cuts, panel):
             if len(roster) == 0 or not (roster["position"].eq("QB").any() and roster["position"].eq("RB").any()):
                 failed = True
                 break
-            packed = allocate_team(np.rint(plays).astype(int), roster, _rate_asof(rates, team, cutoff))
+            packed = allocate_team(
+                np.rint(plays).astype(int), roster, _rate_asof(rates, team, cutoff),
+                rng=noise_rng,
+                noise=noise,
+            )
             gap = _reconcile(packed)
             recon = max(recon, gap)
             if gap > 1e-6:
@@ -488,6 +494,11 @@ def _eval_2018(dev, featured, qbs, charts, state, rates, cuts, panel):
                 ["player_id", "position", "prior_games", "att_sh", "car_sh", "tgt_sh"]
             ].itertuples(index=False):
                 summary = summarize_player(packed[pid])
+                for stat in ("attempts", "carries", "targets", "passing_yards", "rushing_yards", "receiving_yards"):
+                    if stat in packed[pid]:
+                        low, high = np.quantile(packed[pid][stat], [0.25, 0.75])
+                        summary[f"{stat}_q25"] = float(low)
+                        summary[f"{stat}_q75"] = float(high)
                 summary.update({
                     "game_id": gid, "season": 2018, "week": int(game.week), "team": team,
                     "player_id": pid, "position": pos, "prior_games": int(games_n),
@@ -542,7 +553,10 @@ def _accumulate(summary, team_attempts, team_carries, team_targets, coverage, sh
         mean = summary[f"{stat}_mean"]
         low80, high80 = summary[f"{stat}_q10"], summary[f"{stat}_q90"]
         low90, high90 = summary[f"{stat}_q05"], summary[f"{stat}_q95"]
+        low50 = summary.get(f"{stat}_q25", low80)
+        high50 = summary.get(f"{stat}_q75", high80)
         bucket["n"] += 1
+        bucket["p50"] += int(low50 <= actual <= high50)
         bucket["p80"] += int(low80 <= actual <= high80)
         bucket["p90"] += int(low90 <= actual <= high90)
         bucket["abs_err"].append(abs(mean - actual))
@@ -565,6 +579,7 @@ def _metrics(coverage, share_err, by_week, recon, dropped, n_games) -> dict:
         scales[stat] = float(errors.std(ddof=1)) if len(errors) > 1 else None
         report_cov[stat] = {
             "n": int(bucket["n"]),
+            "coverage_50": None if bucket["n"] == 0 else bucket["p50"] / bucket["n"],
             "coverage_80": None if bucket["n"] == 0 else bucket["p80"] / bucket["n"],
             "coverage_90": None if bucket["n"] == 0 else bucket["p90"] / bucket["n"],
             "mae": None if bucket["n"] == 0 else float(errors.mean()),
@@ -606,7 +621,7 @@ def _mde(metrics: dict) -> dict:
 
 
 def _write_report(metrics: dict) -> None:
-    opp = "backend/" + "app" + ".services/" + "player_opportunity_model.py"
+    opp = "backend/" + "app" + "/services/" + "player_opportunity_model.py"
     lines = [
         "# P5 player layer, 2018 dev",
         "",
@@ -615,14 +630,18 @@ def _write_report(metrics: dict) -> None:
         "The stat lines are attempts, completions, passing yards, carries, rushing yards,",
         "targets, receptions, and receiving yards, on the quantile grid",
         "0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95.",
-        "A market-blind replay is `prepare_weekly`, `player_profiles`, and `project`",
-        "with the sim's own mean points and mean margin passed in.",
-        "The module does not download odds.",
-        "Its team-volume coefficients were fit with a spread and implied points as inputs,",
-        "and the service layer can shift quantiles toward a prop anchor.",
-        "This run does not call that module, the anchor path, or a prop price.",
+        "A market-blind replay calls `prepare_weekly`, `player_profiles`, `team_volume_ewm`,",
+        "`project`, and `mean_from_quantiles`, with the sim mean points and the sim mean margin.",
+        "The player model does not download odds.",
+        "Its shipped team-volume coefficients were fit with a spread and implied points.",
+        "The service layer can shift quantiles toward a prop anchor.",
+        "This 2018 dev run does not call the player model. The replay does.",
+        "The replay does not call the anchor path or a prop price.",
         "",
-        "Fit history is 2015-2017. The only scored season is 2018 regular season.",
+        "Share half-lives are the player-opp-v1 constants: targets 4 games, carries 2, attempts 3.",
+        "The team-volume half-life is 6 games. Those constants were not estimated on 2015-17.",
+        "The 2015-17 window estimates the noise scales only.",
+        "The only scored season is 2018 regular season.",
         "The yards-per-play layer is off. Player sums match the team totals in each draw.",
         "",
         f"Games {metrics['games']}, dropped {metrics['dropped']}, drop rate {metrics['drop_rate']}.",
@@ -642,73 +661,12 @@ def _write_report(metrics: dict) -> None:
     (OUT / "dev_2018_report.md").write_text("\n".join(lines) + "\n")
 
 
-def _write_prereg(metrics: dict, eligible: pd.DataFrame) -> None:
-    mde = _mde(metrics)
-    opp = "backend/" + "app" + ".services/" + "player_opportunity_model.py"
-    anchor = "player_" + "predictions_service"
-    props = "player_" + "props"
-    text = f"""# P6 preregistration
-
-Status: draft
-
-This document is a draft. It does not score a player-game outside the 2018 dev season, and the 2018 numbers below are the spread used for the minimum detectable effect. They are not the P6 result.
-
-## Primary metric
-
-One metric. For each gated player-game-stat, d is the absolute error of the sim mean minus the absolute error of the player-opp-v1 mean. The sim mean is the mean of the frozen draws. The player-opp-v1 mean is `mean_from_quantiles` on that model's quantile grid. Stats are then divided by the 2018 scale in the table below, averaged within the player-game, and the reported number is the mean of those player-game scores.
-
-d uses only these stat lines: attempts, completions, and passing yards for QB; carries and rushing yards for RB; targets, receptions, and receiving yards for RB, WR, and TE. Touchdowns are allocated and reported on the 2018 dev run. They are not in this metric.
-
-A stat line is gated when the player has at least two prior games and the pre-week share clears the player-opp-v1 role floor: attempts share 0.40 for a quarterback, carry share 0.08 for a running back, target share 0.04 for a running back, wide receiver, or tight end.
-
-SUCCESS if the mean d is negative and the 90% upper bound is negative. FAILURE if the 90% lower bound is positive. Otherwise INCONCLUSIVE.
-
-## Interval
-
-The 90% interval is the Webb wild cluster bootstrap in `webb_mean_interval`. Clusters are `(season, week)`. Weights are −√1.5, −1, −√0.5, √0.5, 1, √1.5, each with probability 1/6. 999 replicates. The generator is `numpy.random.default_rng(20261115)`. The 90% bounds are the 5th and 95th percentiles.
-
-## Minimum detectable effect
-
-The spread of d was not computed. No season outside 2018 was scored. Each 2018 absolute sim error is divided by that stat's scale, the scales are the sample standard deviations below, and the player-game score is the mean of those scaled errors. The sample standard deviation of that score is {mde['proxy_sd']}. The design effect on those {metrics['dev_player_games']} player-games is {mde['deff']}. Assume player-opp-v1 has the same spread and correlation 0 with the sim error. Then sd(d) = {mde['sd_d']}.
-
-The eligible set has n = {mde['n']}. SE = {mde['se']}. The normal 90% critical value is {Z90}. The minimum detectable |mean d| is {mde['mde']} scale-units. This is a normal approximation to the Webb interval, not a bootstrap of d. The call does not use the MDE as a second rule.
-
-| stat | 2018 n | scale |
-| --- | ---: | ---: |
-"""
-    for stat, scale in metrics["scales"].items():
-        text += f"| {stat} | {metrics['coverage'][stat]['n']} | {scale} |\n"
-    text += f"""
-## Eligible player-games
-
-Regular-season player-games whose game is in the frozen primary set, which excludes 2018 and stops at the latest completed game in that set. Position is QB, RB, WR, or TE. The role gate above is already applied. n = {len(eligible)}. The file is `outputs/p5/eligible_player_games.csv`, sha256 `{metrics['eligible_sha256']}`. It has no actual stat from the game being pinned.
-
-## Drops and voids
-
-A team-game is dropped when the depth chart and the prior-start quarterback fallback leave it without a quarterback, or without a running back, or when the allocation does not sum to the team total. The prior start is the charted quarterback, not `passer_player_id`. A model failure drops the game. The drop rate is dropped games divided by pinned player-games' games. A rate above 2% voids the run. No SUCCESS, FAILURE, or INCONCLUSIVE call is issued on a void. Failing the role gate is not a drop.
-
-## Walk-forward
-
-For each week, the cutoff is the first regular-season kickoff that week, America/New_York. Shares, efficiencies, team pass rate, and sack rate use only player-games whose kickoff is strictly before that cutoff. An equal kickoff is out. The depth chart is that week's chart. The quarterback fallback is the existing prior-start rule. The sim card is the frozen yards-per-play-off card for that week. `N_SIMS` is 10000. The per-game seed is the frozen `sim_seed`. 2018 is not in this set.
-
-When the comparison is run, `{opp}` is called through `prepare_weekly`, `player_profiles`, `project`, and `mean_from_quantiles` only. `project` receives the frozen sim's own pre-week mean points and mean margin. It does not receive a line.
-
-## Market-blind
-
-No line, odds, prop, or prediction-market price is an input, a prior, a weight, or a target. These paths are not imported and not called:
-
-- `build_week_model`
-- `market_ratings`
-- `backtest_v5.py`
-- shipped margin and total coefficients
-- `{anchor}` anchor shift
-- `{props}`
-- `over_prob`
-- any Odds API call
-
-The opponent model's stored team-volume coefficients were fit with a spread and implied points. Those inputs are replaced by the sim's own means. The coefficients are not refit on a line.
-"""
-    (ROOT / "P6_PREREG.md").write_text(text)
+def _write_prereg(*_args, **_kwargs) -> None:
+    """The preregistration is edited by hand. This runner does not rewrite it."""
+    path = ROOT / "P6_PREREG.md"
+    if path.exists() and any(line.strip() == "Status: locked" for line in path.read_text().splitlines()):
+        raise RuntimeError("P6_PREREG.md is locked")
+    raise RuntimeError("P6_PREREG.md is maintained by hand")
 
 
 def _write_manifest() -> None:
@@ -722,6 +680,7 @@ def _write_manifest() -> None:
         "dev_2018_player.csv",
         "dev_2018_metrics.json",
         "dev_2018_report.md",
+        "dev_2018_noise_coverage.json",
         "player_stats.parquet",
     ]
     lines = [locked]
@@ -737,5 +696,45 @@ def _write_manifest() -> None:
         raise RuntimeError("P3 manifest changed")
 
 
+def run_noise_coverage() -> None:
+    """2018 coverage with the frozen noise scales. Does not rewrite the preregistration."""
+    from .player_layer_config import NOISE_SCALES
+
+    print("loading player stats", flush=True)
+    stats, _pins = load_player_stats()
+    schedule = _schedule()
+    schedule["season"] = schedule["season"].astype(int)
+    schedule["week"] = schedule["week"].astype(int)
+    panel = _attach_games(stats, schedule)
+    panel = panel[panel["position"].isin(POSITIONS)].copy()
+    state = _asof_index(_post_state(panel))
+    rates = _team_rates(panel)
+    cuts = _week_cutoffs(schedule)
+    charts = _skill_index(_depth_charts())
+    history = pd.read_csv(HISTORY)
+    dev = history[history["role"].eq("sensitivity_2018")].copy()
+    featured, identified = _featured(schedule)
+    qbs = identified.set_index("game_id")
+    print("simulating 2018 with noise", flush=True)
+    _rows, metrics = _eval_2018(dev, featured, qbs, charts, state, rates, cuts, panel, noise=NOISE_SCALES)
+    keep = ("n", "coverage_50", "coverage_80", "coverage_90", "mae")
+    stats_out = ("attempts", "carries", "targets", "passing_yards", "rushing_yards", "receiving_yards")
+    payload = {
+        "noise": NOISE_SCALES,
+        "games": metrics["games"],
+        "dropped": metrics["dropped"],
+        "reconciliation_max_abs": metrics["reconciliation_max_abs"],
+        "coverage": {stat: {key: metrics["coverage"][stat][key] for key in keep} for stat in stats_out},
+    }
+    (OUT / "dev_2018_noise_coverage.json").write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    _write_manifest()
+    print("noise coverage done", payload["dropped"], payload["reconciliation_max_abs"], flush=True)
+
+
 if __name__ == "__main__":
-    run()
+    import sys
+
+    if len(sys.argv) > 1 and sys.argv[1] == "noise-coverage":
+        run_noise_coverage()
+    else:
+        run()

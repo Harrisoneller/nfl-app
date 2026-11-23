@@ -14,7 +14,6 @@ from research.nfl_drive_sim.freeze_week import (
     FREEZE_COLUMNS,
     WINDOW1_N,
     FreezeError,
-    FreezeLocked,
     assert_freeze_in_time,
     assert_history_covers,
     counts_toward_drop,
@@ -34,10 +33,8 @@ WINDOW = ROOT / "outputs" / "totals" / "window1_game_ids.csv"
 WINDOW_SHA = "1a935f89a6ae60612c530493095adc1bcb93b99e5059176766dfee7502aa82ee"
 
 
-def test_prereg_is_still_a_draft_and_the_freeze_refuses():
-    assert prereg_is_locked() is False
-    with pytest.raises(FreezeLocked):
-        freeze_week(2026, 11, "2026-11-22")
+def test_prereg_is_locked_and_this_test_does_not_freeze():
+    assert prereg_is_locked() is True
 
 
 def test_week_11_remainder_drops_thursday():
@@ -121,7 +118,7 @@ def test_format_is_versioned_and_the_prereg_names_the_scoring_source():
     assert FREEZE_COLUMNS[0] == "format_version"
     assert FREEZE_COLUMNS.index("sim_margin_mean") < FREEZE_COLUMNS.index("sim_total_mean")
     text = (ROOT / "TOTALS_PREREG.md").read_text()
-    assert "Status: draft" in text
+    assert "Status: locked" in text
     assert "home minus away" in text
     assert "games.json" in text
     assert "pull request 54" in text

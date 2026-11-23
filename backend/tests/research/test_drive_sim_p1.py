@@ -43,23 +43,37 @@ def test_package_does_not_import_the_served_model():
 
     banned = ("team_ratings_v5", "app.services")
     allowed = {
-        "v5_replay.py": {"DEFAULT_PARAMS", "fit_ratings", "build_qb_book"},
-        "p3_features.py": {"attach_points", "team_game_rows"},
+        "v5_replay.py": ("app.services.team_ratings_v5", {"DEFAULT_PARAMS", "fit_ratings", "build_qb_book"}),
+        "p3_features.py": ("app.services.team_ratings_v5", {"attach_points", "team_game_rows"}),
+        "opp_replay.py": (
+            "app.services.player_opportunity_model",
+            {"prepare_weekly", "player_profiles", "team_volume_ewm", "project", "mean_from_quantiles"},
+        ),
     }
     root = Path(__file__).resolve().parents[2] / "research" / "nfl_drive_sim"
     offenders = []
     for path in sorted(root.rglob("*.py")):
         text = path.read_text()
         if path.name in allowed:
+            module, names = allowed[path.name]
             tree = ast.parse(text)
             for node in ast.walk(tree):
                 if isinstance(node, ast.ImportFrom) and node.module and "app.services" in node.module:
                     imported = {alias.name for alias in node.names}
-                    if node.module != "app.services.team_ratings_v5" or imported - allowed[path.name]:
+                    if node.module != module or imported - names:
                         offenders.append(f"{path.name}:{node.lineno}")
                 elif isinstance(node, ast.Import):
-                    if any("app.services" in alias.name or "team_ratings" in alias.name for alias in node.names):
-                        offenders.append(f"{path.name}:{node.lineno}")
+                    for alias in node.names:
+                        banned_import = "app.services" in alias.name or "team_ratings" in alias.name
+                        if banned_import and alias.name != module:
+                            offenders.append(f"{path.name}:{node.lineno}")
+            forbidden = (
+                "over_prob", "player_predictions_service", "player_props", "build_week_model",
+                "market_ratings", "backtest_v5", "team_ratings_v5", "MARGIN_COEFS", "TOTAL_COEFS",
+                "the-odds-api",
+            )
+            if path.name == "opp_replay.py" and any(piece in text for piece in forbidden):
+                offenders.append(f"{path.name} mentions a banned path")
             continue
         for name in banned:
             if name in text:
