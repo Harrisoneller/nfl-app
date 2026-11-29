@@ -1,0 +1,267 @@
+# P7 preregistration, player-gs-v1
+
+Status: draft
+
+This document is a draft. QA locks it by replacing `LOCKED_PREREG_SHA256` in `run_p7.py`. That constant is `PLACEHOLDER_QA_LOCK`. The runner refuses to score while the preregistration sha256 differs from that constant. This draft does not score 2019-2025 and does not rescore 2018.
+
+The flag `PLAYER_GS_V1_ENABLED` stays false. No live route imports this package.
+
+2019-2025 have already been scored by P6 and by PR 57 with related models. That is a disclosure. It is not an input.
+
+## 1. Primary metric
+
+One metric. For a scored stat-row,
+
+```text
+d_row = (CRPS(Q_new, y) - CRPS(Q_comp, y)) / scale[stat]
+```
+
+`scale[stat]` is the sample standard deviation, divisor n − 1, of the actual on role-gated 2015-17 regular-season player-games. The values are frozen in `outputs/fit_2015_17.json` under `crps_scales`. They are not recomputed on 2018 or on 2019-2025.
+
+| stat | scale | n |
+| --- | ---: | ---: |
+| attempts | 10.550513924884438 | 1469 |
+| completions | 7.2257669935680156 | 1469 |
+| passing_yards | 87.210920044371 | 1469 |
+| passing_tds | 1.1785432168319512 | 1469 |
+| interceptions | 0.9143163297987266 | 1469 |
+| carries | 7.1744209670475865 | 3126 |
+| rushing_yards | 36.8193036355216 | 3126 |
+| rushing_tds | 0.5556236085425111 | 3126 |
+| targets | 3.310240079925877 | 10305 |
+| receptions | 2.325989732728883 | 10305 |
+| receiving_yards | 33.32785059858709 | 10305 |
+| receiving_tds | 0.45601491047854104 | 10305 |
+
+CRPS is the trapezoid pinball integral in `crps_from_quantiles`. The quantile grid is 0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95. The function extends the grid to 0 and 1 by the slope of the end segments, the same tail rule as `mean_from_quantiles`, and integrates each segment with 8 midpoint pinball evaluations. The new model's quantile is the empirical quantile of its 10,000 draws. A negative d_row means the new model is closer to the actual.
+
+Within a player-game, d is the unweighted mean of that player-game's d_row values. Each scored stat in the player-game has weight 1. Position does not get a second weight. The reported d is the unweighted mean of those player-game values. A quarterback and a receiver each count once.
+
+### Comparator (a)
+
+Live `player-opp-v1` with the market terms stripped. The coefficients are the shipped `TEAM_VOLUME` and `QUANTILE_COEFS` in `backend/app/services/player_opportunity_model.py`. They are not refit. The prop-anchor shift is off. Team points are the no-market `replay_week` margin and total from `v5_replay.py`, sha256 `bee8006b5b3096e7c1bc3ff53afc2cb211b417e2e1b7ca66e47ac442ff9892d3`. Home `spread_team` is that margin. Away `spread_team` is its negative. Home points are `(total + margin) / 2`. Away points are `(total - margin) / 2`.
+
+Those shipped coefficients were fit in-sample on seasons that overlap 2019-2025. The asymmetric reading, as `primary_verdict` implements it: a FAILURE versus (a) blocks primary SUCCESS. A FAILURE versus (a) does not, by itself, make the primary call FAILURE.
+
+(a) scores attempts, completions, passing yards, carries, rushing yards, targets, receptions, and receiving yards. Touchdowns and interceptions are not in (a).
+
+### Comparator (b)
+
+The player's trailing EWMA of the stat, half-life 4 games, minimum history 2 prior games. `stat_ewma` returns None when fewer than 2 games have a kickoff strictly before the cutoff. That stat is then left out of (b) for that player-game. It is not a drop. If every (b) stat is left out, the player-game is absent from d for (b). It is still not a drop.
+
+Residual quantiles are walk-forward. For the week being scored, the pool is regular-season player-games with kickoff strictly before that week's cutoff and at least 2 prior games. The residual is actual minus that player-game's pre-game EWMA. The pre-game EWMA is the shifted EWMA, so the game's own actual is not inside it. Quantiles are the empirical quantiles of those residuals at the grid above, separately for each position and stat. A position-stat cell with fewer than 30 residuals has no naive quantile that week, and the stat is left out of (b) for that position. The forecast quantile is the pre-game EWMA plus the residual quantile.
+
+(b) scores every stat in the scale table, including passing touchdowns, interceptions, rushing touchdowns, and receiving touchdowns. Touchdowns and interceptions are scored against (b) only.
+
+### Holm
+
+Two one-sided tests of mean d < 0, family-wise alpha 0.10. The one-sided p-value is `(1 + count of Webb draws with mean >= 0) / (999 + 1)`. Order the two p-values. The smaller is rejected when its mean is negative and its p-value is at most 0.05. The larger is rejected only if the smaller was rejected, its mean is negative, and its p-value is at most 0.10. This is `holm_success`.
+
+Primary SUCCESS requires Holm rejection of (b), the unadjusted call of (b) equal to SUCCESS, and the unadjusted call of (a) not equal to FAILURE. Primary FAILURE is the unadjusted call of (b) equal to FAILURE. Every other pair is primary INCONCLUSIVE. This is `primary_verdict`.
+
+## 2. Inference
+
+Clusters are `(season, week)`. The interval is the Webb wild cluster bootstrap. Weights are −√1.5, −1, −√0.5, √0.5, 1, √1.5, each with probability 1/6, the last weight absorbing the remainder so the six sum to 1. B = 999. The generator is `numpy.random.default_rng(20261115)`. The 90% bounds are the 5th and 95th percentiles of the 999 bootstrap means. One generator for the pair of comparators, (a) drawn first. `call_from_interval` is:
+
+- SUCCESS if the mean is negative and the 90% upper bound is negative.
+- FAILURE if the 90% lower bound is positive.
+- INCONCLUSIVE otherwise.
+
+The minimum detectable effect is computed by `mde.py` from PR 57 commit `eeb6545f4301f76649aadf0d24410267f1906ef6`, files `per_player_game_d.csv` and `per_stat_row_d.csv`. The player-game column `d` matches the mean of the stat-row column `d` in the same player-game. The maximum absolute gap is 1.1102230246251565e-16. Source player-games: 39841. Source stat-rows: 138282. Source sd(d), divisor n − 1: 0.12494492276396313. Clusters: 158. Design effect: 1.3080459843535017. Eligible n: 33322.
+
+```text
+SE = 0.12494492276396313 * sqrt(1.3080459843535017 / 33322) = 0.0007828248236504368
+MDE = 1.6448536269514722 * SE = 0.0012876322504490677
+```
+
+The design effect is `(SE_source / (sd / sqrt(n_source)))^2`, with `SE_source` the cluster-robust standard error `sqrt(G/(G-1) * sum of squared within-cluster sums of (d - mean) / n_source^2)`. The MDE is the smallest absolute mean whose normal 90% interval excludes 0. It does not change SUCCESS, FAILURE, or INCONCLUSIVE.
+
+A drop rate above 0.02 sets the single verdict string to VOID. A VOID run does not issue SUCCESS, FAILURE, or INCONCLUSIVE.
+
+## 3. Reported, not deciding
+
+By position and stat, the scorer records and does not use for the call:
+
+- median absolute error of the draw median
+- coverage of the central 50% (q25 to q75), 80% (q10 to q90), and 90% (q05 to q95)
+- a 10-bin PIT histogram and the Pearson chi-square against Uniform(0, 1), degrees of freedom 9
+- median bias, defined as the median of (q50 − actual)
+
+The PIT of one actual is the mid-rank `(#{draw < y} + 0.5 * #{draw = y}) / 10000`, from `pit_midrank`. `pit_uniformity` bins those values on [0, 1] into 10 equal bins and computes the chi-square. Both functions are called from `score_walk.run_score`. They are not run for this draft.
+
+The cells are the section 7.2 list. Quarterback: attempts, completions, passing yards, passing touchdowns, interceptions, carries, rushing yards, rushing touchdowns. Running back: carries, rushing yards, rushing touchdowns, targets, receptions, receiving yards, receiving touchdowns. Wide receiver and tight end: targets, receptions, receiving yards, receiving touchdowns. Fantasy PPR is computed on each draw with the weights passing yards/25, passing touchdown 4, interception −2, rushing yards/10, rushing touchdown 6, reception 1, receiving yards/10, receiving touchdown 6, then summarized. Fantasy PPR is reported and is not in d, not in G2, and not in G3.
+
+A quarterback rushing cell uses the same gate as quarterback passing: at least 2 prior games and attempt share at least 0.40. Other cells use the role gate in section 6.
+
+## 4. Splits
+
+Dispersion parameters are fit on regular seasons 2015, 2016, and 2017 only. 2018 is dev only. The dev check below is not a ship gate and is not refit.
+
+The scored window is the 2019-2025 regular season, walk-forward by week. The cutoff for `(season, week)` is the first regular-season kickoff that week on the full pinned schedule. Kickoff is `gameday` plus `gametime`, read as America/New_York. A missing clock is 13:00 Eastern. Every lookup is a strict `<` against that cutoff. An equal kickoff is out.
+
+The 2026 forward freeze is committed and hashed before kickoff, on the totals-freeze sidecar pattern in `freeze_week.py` and `TOTALS_PREREG.md`. Each week writes `inputs.json` with `freeze_timestamp_utc`, the projection file, and `manifest.sha256`. The commit time and `freeze_timestamp_utc` both have to be strictly before that week's first regular-season kickoff. The script aborts unless the current time is strictly before that kickoff, and it refuses any game whose own kickoff is already past. A missed week is `late_freeze`. It is not backfilled and it is not rerun.
+
+The included 2026 weeks are those whose first regular-season kickoff is strictly after the QA lock commit. On the pinned schedule, the weeks whose first kickoff is after 2026-11-29 17:38 UTC are 13, 14, 15, 16, 17, and 18. Week 12's first kickoff is 2026-11-26 01:00 UTC, so week 12 is already started. Any week whose first regular-season kickoff is at or before the lock commit is excluded, including a week from this list if the lock commit lands after that week's first kickoff.
+
+## 5. Gates
+
+- G1: primary SUCCESS, or INCONCLUSIVE with G2-G5 passing and Harrison's explicit OK.
+- G2: 80% coverage in [0.75, 0.85] and 50% coverage in [0.45, 0.55] for every position × volume stat with n ≥ 500, including QB attempts and passing yards.
+- G3: median MAE no worse than (a) by more than 2% on any position × stat.
+- G4: 100% of reconciliation asserts pass.
+- G5: banned-path market spy tests pass for odds, props, ADP, market_ratings, mkt_d, and the over_prob anchor.
+
+Volume stats for G2 are attempts, completions, passing yards, carries, rushing yards, targets, receptions, and receiving yards. Touchdowns, interceptions, and fantasy PPR are not volume stats. G3 applies to the eight stats comparator (a) produces. A position-stat cell with no (a) median is not in G3.
+
+Decision D5: if the QB part of G2 misses and the skill-position part of G2 passes, skill positions may ship first behind the flag, with Harrison's explicit OK. Quarterback lines stay off.
+
+Disclosure. On the 2018 dev run, quarterback passing-yards 80% coverage was 0.8691756272401434, which is above the G2 band [0.75, 0.85]. The dev bar was only 80% coverage ≥ 0.74 for attempts and passing yards. That bar was met. The parameters were not changed after seeing 0.8691756272401434. G2 is not loosened.
+
+## 6. Eligibility and drops
+
+A missing actual or a DNP is unscored. It is not a drop. The player-game stays in the eligible file.
+
+A drop is only a missing model input or a non-finite quantile for a stat the gate kept. The drop rate is dropped eligible player-games divided by 33322. A rate above 0.02 makes the run VOID. `results.json` and `report.md` are written by `write_result` from one `verdict` string.
+
+The eligible set is `backend/research/player_gs_v1/eligible/eligible_player_games.parquet`, sha256 `b3ea792eca69bafcd6b9c038672e8fb159fff084b8d75e7cc77bed0d8a4e0197`, n = 33322. It is the P6 file `outputs/p5/eligible_player_games.csv`, sha256 `9ba913512e13f41db49be7340520ff68d2683f5d6a6c98d3fdc76333c4f2d181`, restricted to regular-season 2019, 2020, 2021, 2022, 2023, 2024, and 2025. Counts: 2019 4420, 2020 4574, 2021 4846, 2022 4840, 2023 4875, 2024 4826, 2025 4941. Positions: QB 3974, RB 8664, WR 13909, TE 6775. The file has no actual from the game being pinned.
+
+The role gate, already applied in that P6 file and reapplied at score time on pre-cutoff shares, is at least 2 prior games and one of: quarterback attempt share ≥ 0.40, running-back carry share ≥ 0.08, or running-back, wide-receiver, or tight-end target share ≥ 0.04. Failing the gate is not a drop.
+
+### 2018 drops
+
+The dev run dropped 2 of 256 games: `2018_04_NYJ_JAX` and `2018_12_NYG_PHI`. Both have a schedule row, play-by-play, a unique `replay_week` row, a pinned `2018_{week}_0.pkl` card, and a pre-kickoff skill roster with a quarterback and at least one pass catcher. Week CPU totals match a full 10,000-draw simulation for every game in those weeks, so the drop is after `simulate_script`.
+
+`allocate_players` raises when `reconciliation_gap` exceeds 1e-6. Passing touchdowns and interceptions are drawn from dropbacks, then allocated by attempt share. A draw whose dropbacks are all sacks or scrambles has zero attempts. `largest_remainder` then leaves a positive touchdown or interception count unallocated, the gap exceeds 1e-6, and the game is dropped. The stored reconciliation maximum on the 254 games that passed is 4.547473508864641e-13, so those games did not hit the gap. The allocator is left unchanged. A change would alter draws if the 254 games were run again, and this draft does not resimulate them. The dev output hash is unchanged: `outputs/dev_2018_coverage.json` sha256 `36b6c7928304b580fe4696accdb55006e0d8c5b6d9aada876c1082d1615225e9`.
+
+## 7. Pins and the frozen model
+
+Allow-list enforcement is `pins.assert_allow`. A path under `.cache` is refused. A path that is not listed is refused. A listed file whose sha256 differs is refused. Pinned files are opened for read. Cards are allowed only when `outputs/p3/manifest.sha256` names them and the bytes match. There is no network read and no Odds API call.
+
+| input | sha256 |
+| --- | --- |
+| `backend/research/nfl_drive_sim/v5_replay.py` | `bee8006b5b3096e7c1bc3ff53afc2cb211b417e2e1b7ca66e47ac442ff9892d3` |
+| schedule `outputs/totals/freezes/2026_w12_20261125T2000_update_sidecar/games.parquet` | `255e7c524e53d66ce8cf1cdfe0d5a2ec21d8241d2e4393e918b26012b8e8ba1b` |
+| `outputs/p5/player_stats.parquet` | `f04616ea1afbe7c0a5d5e2708386dacfbf999f62af15b45a4dc3e8e8e93abae4` |
+| `outputs/p5/raw/player_stats.parquet` | `4f05a9c5c6df6cc91647365c569c04707ce8c54b547b2ffdb7fe60647e0751df` |
+| `outputs/p5/raw/stats_player_week_2025.parquet` | `2a461becaa9adb3c93a3074a3a31f1e960162a50163371a2d34e28393b5fff10` |
+| `outputs/p5/raw/stats_player_week_2026.parquet` | `3568803029fcb57997e6e75a4779113b15269dbbd48a021d4efa3da9fcdd60b2` |
+| depth charts directory | `abc6177dfc016689d59a6374dbe068f8347bde30634296cff46ae6e6a524835a` |
+| `outputs/p3/manifest.sha256` | `9ed5531229b3b416dc1981442630eafb2691461415bc2d216a580486122e5ca8` |
+| `outputs/p3/derived/features_v5.parquet` | `d9399e8f581f621fd5360fdae393e24dadcac74996f017051351457501effad4` |
+| `outputs/p3/derived/pbp_model/2015.parquet` | `5100b074c8579696d991013ccb5f27a52cf599f200aa8014ce731be6e52f6aa0` |
+| `outputs/p3/derived/pbp_model/2016.parquet` | `2a570640d6936c99727dae2b0af89fb554e55645074885e9eb53108205960b8a` |
+| `outputs/p3/derived/pbp_model/2017.parquet` | `47099e5ec760b56c5627a4d222faed4d5734f3ba05f463f70b1128ad868b41b5` |
+| `outputs/p3/derived/pbp_model/2018.parquet` | `0210a4630cac1836cbe79741aac0949680f32ed672dc85cbb8c863f3ec35a06d` |
+| `outputs/p3/derived/pbp_model/2019.parquet` | `bfab90326ab865384d2e55b8d66098523a89ce563ad9c0dcd550be5e3839c95e` |
+| `outputs/p3/derived/pbp_model/2020.parquet` | `11b912aef11f878394a4d7b5ef87c5e7c3af1e169f460cf57ff81e9fcce9c592` |
+| `outputs/p3/derived/pbp_model/2021.parquet` | `4ddfc31e08e0665e398f93e2e79863c3f6427a85519750322884d47cf0e3f62a` |
+| `outputs/p3/derived/pbp_model/2022.parquet` | `fa66d348cde6a206325a8e2d7b83f633a8f93d315ccfc7ba6e02be0382f93a69` |
+| `outputs/p3/derived/pbp_model/2023.parquet` | `62a851006a52cee1a1d77ecaa905d4ddab0eefd815d7ecff61da43a509e30eb3` |
+| `outputs/p3/derived/pbp_model/2024.parquet` | `70e91521f21d8675b2b4700c4720f12574a6490e94a11273ee71f9b379517fe7` |
+| `outputs/p3/derived/pbp_model/2025.parquet` | `6445fd63b3ff4a1a246a17afac413e85011bb5e81d45a5aa6c45aaf8aeef8fed` |
+| `outputs/p3/derived/pbp_model/2026.parquet` | `c64d5cb9eae1a95e540709ae31cfc9dcb8426b2e4154803863233b83830f0352` |
+
+The fit file is `outputs/fit_2015_17.json`, sha256 `97eeb94fb2b3a5b031e1cbee792c9a99aaf6b200d8d801bede5f397c883fd323`. Its `down_table` is the 14-by-4 play-index down distribution. That array stays in the file. It is part of this hash.
+
+Locked scalars, not fit on 2015-17: `n_sims` 10000; shrink k 8 games; share half-lives targets 4, carries 2, attempts 3; team half-life 6; efficiency pseudo-counts ypt 50, cr 50, ypc 80, ypa 150, comp 100; injury reassignment 0.675; questionable snap multiplier 0.90; doubtful equals out; score clip ±10; last-4 window 240 seconds; two-minute window 120 seconds; late trailing pass floor 0.92; late leading pass cap 0.15; naive half-life 4; naive minimum games 2; role minimum games 2; attempt floor 0.40; carry floor 0.08; target floor 0.04.
+
+Fit values, procedures named in the file:
+
+| parameter | value | procedure |
+| --- | ---: | --- |
+| pass logit intercept | -0.057325786465777205 | `fit_pass_logit` |
+| pass logit score | -0.057525279841764615 | `fit_pass_logit` |
+| pass logit two_min | 0.5986249222477329 | `fit_pass_logit` |
+| pass logit last4 | 0.11535858432631169 | `fit_pass_logit` |
+| pass logit down2 | 0.432053060018222 | `fit_pass_logit` |
+| pass logit down3 | 1.76378711884911 | `fit_pass_logit` |
+| pass logit down4 | 0.7889398693284898 | `fit_pass_logit` |
+| proe_logit_sd | 0.38174617519795845 | `fit_proe_sd` |
+| qb_exit_prob | 0.15600522193211488 | `fit_qb_exit` |
+| qb_sit_given_exit | 0.6359832635983264 | `fit_qb_exit` |
+| qb_exit_beta_a | 1.6748138454859445 | `fit_qb_exit` |
+| qb_exit_beta_b | 1.528762868366455 | `fit_qb_exit` |
+| share_k_car | 1.0 | `fit_share_k` |
+| share_k_tgt | 2.0 | `fit_share_k` |
+| share_k_att | 3.0 | locked at the attempt half-life |
+| kappa_car | 5.527478792356835 | `fit_share_concentration` |
+| kappa_tgt | 21.792579357928183 | `fit_share_concentration` |
+| kappa_att | 1.0 | locked; quarterback volume uses the exit mixture |
+| sack_rate | 0.05701954397394137 | `fit_rates` |
+| scramble_rate | 0.061547231270358306 | `fit_rates` |
+| scramble_given_nosack | 0.06526883020432132 | `fit_rates` |
+| throwaway_rate | 0.015273668639053217 | `fit_rates` |
+| kneel_rate | 0.39601990049751246 | `fit_rates` |
+| int_per_dropback | 0.020863192182410423 | `fit_int_and_td` |
+| pass_td_share | 0.6660106831599663 | `fit_int_and_td` |
+| team_log_sd | 0.2491919136931685 | `fit_efficiency` |
+| player_ypa_sd | 0.16687705023448854 | `fit_efficiency` |
+| player_ypt_sd | 0.7068604226723855 | `fit_efficiency` |
+| ypa_sd | 0.2999075853409306 | `fit_efficiency` |
+| ypt_sd | 0.7494986771106718 | `fit_efficiency` |
+| ypc_sd | 0.5235976041181898 | `fit_efficiency` |
+| comp_sd | 0.1005697485794721 | `fit_efficiency` |
+| catch_sd | 0.2296562306776658 | `fit_efficiency` |
+| script_ypa_beta | -0.24394754693809959 | `fit_efficiency` |
+| script_trail_center | 0.40240098643528455 | `fit_efficiency` |
+| ypa_rec_corr | 0.6903876123924934 | `fit_efficiency` |
+| funnel_pass_gamma | 0.2996407864492287 | `fit_efficiency` |
+| funnel_pass_center | 0.04135847994530086 | `fit_efficiency` |
+| league_ypa | 6.905376295652112 | `fit_efficiency` |
+| league_ypt | 5.81777776489164 | `fit_efficiency` |
+
+Slot priors, `fit_slot_priors`, key `position.kind.depth_bin` with 0 the position mean:
+
+| key | value |
+| --- | ---: |
+| QB.att.0 | 0.8678280563192359 |
+| QB.att.1 | 0.9630452494298563 |
+| QB.att.2 | 0.4894176930247718 |
+| QB.att.3 | 0.42803332180778575 |
+| RB.car.0 | 0.3379184527841264 |
+| RB.car.1 | 0.44657214100313664 |
+| RB.car.2 | 0.24570327650768337 |
+| RB.car.3 | 0.20038451309663102 |
+| RB.tgt.0 | 0.07597907671187382 |
+| RB.tgt.1 | 0.08948996957634028 |
+| RB.tgt.2 | 0.06911738265118345 |
+| RB.tgt.3 | 0.04902844721467228 |
+| WR.tgt.0 | 0.15260997508752552 |
+| WR.tgt.1 | 0.18487613152987398 |
+| WR.tgt.2 | 0.10706598773117744 |
+| WR.tgt.3 | 0.07552527273343995 |
+| TE.tgt.0 | 0.11232391737416088 |
+| TE.tgt.1 | 0.14564336584625415 |
+| TE.tgt.2 | 0.07749050966992574 |
+| TE.tgt.3 | 0.06989370476739011 |
+
+Pre-week PROE means and pre-week shares use games strictly before the cutoff. Their variances stay at the scalars above. They are not refit on 2018 or on the scored window.
+
+Market data is not an input, a prior, a weight, or a fit or calibration target. The spy tests in `backend/tests/research/test_player_gs_v1.py` refuse those paths.
+
+## 8. 2018 dev check
+
+256 regular-season games. 254 ran. 2 dropped, the games in section 6. Drop rate 0.0078125. Reconciliation max abs error on the games that ran: 4.547473508864641e-13. The bar was quarterback attempts and passing-yards 80% coverage ≥ 0.74. Attempts 0.8261648745519713. Passing yards 0.8691756272401434. `dev_check_passed` is true. Median bias is the median of (q50 − actual).
+
+| stat | n | 50% | 80% | 90% | median bias |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| attempts | 558 | 0.525089605734767 | 0.8261648745519713 | 0.9032258064516129 | -4.0 |
+| completions | 558 | 0.5609318996415771 | 0.8422939068100358 | 0.9229390681003584 | -3.0 |
+| passing_yards | 558 | 0.525089605734767 | 0.8691756272401434 | 0.9390681003584229 | -35.27156393094765 |
+| carries | 1157 | 0.5116681071737251 | 0.797752808988764 | 0.9014693171996543 | -3.0 |
+| rushing_yards | 1157 | 0.44684528954191877 | 0.7709593777009507 | 0.8954191875540191 | -9.15331297132431 |
+| targets | 3894 | 0.6199280945043657 | 0.8538777606574217 | 0.9304057524396507 | -1.0 |
+| receptions | 3894 | 0.6173600410888547 | 0.8531073446327684 | 0.9350282485875706 | -1.0 |
+| receiving_yards | 3894 | 0.46147919876733434 | 0.7958397534668721 | 0.9072932717000514 | -8.136313909759 |
+
+Passing touchdowns, n 558: 0.7383512544802867 / 0.8781362007168458 / 0.9247311827956989, median bias -1.0. Interceptions, n 558: 0.7777777777777778 / 0.8888888888888888 / 0.9193548387096774, median bias 0.0. Rushing touchdowns, n 1157: 0.8867761452031115 / 0.9343128781331028 / 0.9611063094209161, median bias 0.0. Receiving touchdowns, n 3894: 0.8664612223934258 / 0.9288649203903441 / 0.9535182331792501, median bias 0.0.
+
+## 9. Cost
+
+The 2018 dev measurement is 3.770909572906247 CPU-seconds per game and 56.78546180376466 CPU-seconds per week, peak RSS 1911528 KB, 10,000 draws. The 2019-2025 regular season on the pinned schedule is 1871 games: 256, 256, 272, 271, 272, 272, 272.
+
+```text
+1871 * 3.770909572906247 = 7055.371810907588 CPU-seconds = 1.9598255030298856 CPU-hours
+```
+
+The hard stop for that one walk-forward run is 4 CPU-hours. The hard stop for one 2026 week freeze is 0.05 CPU-hours. One run of each. No rerun. Spend is $0. The Odds API is not called.

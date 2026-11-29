@@ -1,6 +1,6 @@
 # player-gs-v1 checkpoint
 
-Paused at Harrison's request after the 2018 dev check. No 2019-2025 scoring was run. `P7_PREREG.md` was not started. The scoring entrypoint still refuses to run: `LOCKED_PREREG_SHA256` is `PLACEHOLDER_QA_LOCK`.
+The draft preregistration is `P7_PREREG.md`. `LOCKED_PREREG_SHA256` is still `PLACEHOLDER_QA_LOCK`. No 2019-2025 scoring has been run.
 
 Branch: `research/player-gs-v1`. Flag: `PLAYER_GS_V1_ENABLED = False`. Live `app/` does not import this package.
 

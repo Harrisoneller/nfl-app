@@ -68,6 +68,40 @@ def _segment_pinball(left: float, right: float, lo: float, hi: float, actual: fl
     return 2.0 * acc * width
 
 
+PIT_BINS = 10
+
+
+def pit_midrank(draws: np.ndarray, actual: float) -> float:
+    """Mid-rank PIT. Ties count as one half, so a discrete line is not piled on one side."""
+    sample = np.asarray(draws, dtype=float)
+    if sample.size == 0 or not np.isfinite(sample).all() or not np.isfinite(actual):
+        raise ValueError("pit needs finite draws and a finite actual")
+    below = float(np.sum(sample < actual))
+    ties = float(np.sum(sample == actual))
+    return (below + 0.5 * ties) / float(sample.size)
+
+
+def pit_uniformity(pits: np.ndarray, bins: int = PIT_BINS) -> dict:
+    """Pearson chi-square of a 10-bin PIT histogram against Uniform(0, 1).
+
+    The statistic is sum (count - n/bins)^2 / (n/bins), with bins - 1 degrees
+    of freedom. It is reported. It does not decide the call.
+    """
+    values = np.asarray(pits, dtype=float)
+    values = values[np.isfinite(values)]
+    counts, edges = np.histogram(values, bins=bins, range=(0.0, 1.0))
+    expected = len(values) / bins if bins else 0.0
+    chi_square = None if expected <= 0 else float(np.sum((counts - expected) ** 2 / expected))
+    return {
+        "n": int(len(values)),
+        "bins": int(bins),
+        "counts": [int(count) for count in counts],
+        "edges": [float(edge) for edge in edges],
+        "chi_square": chi_square,
+        "df": int(bins - 1),
+    }
+
+
 def ensemble_quantiles(draws: np.ndarray) -> dict[float, float]:
     sample = np.asarray(draws, dtype=float)
     values = np.quantile(sample, QUANTILE_GRID)

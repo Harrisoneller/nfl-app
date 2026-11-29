@@ -19,6 +19,8 @@ from research.player_gs_v1.run_p7 import (
     crps_from_quantiles,
     holm_success,
     main,
+    pit_midrank,
+    pit_uniformity,
     primary_verdict,
     write_result,
 )
@@ -174,6 +176,21 @@ def test_point_mass_crps_is_zero_and_holm_orders_the_two_calls():
     assert primary_verdict("SUCCESS", "SUCCESS", True) == "SUCCESS"
     assert primary_verdict("FAILURE", "SUCCESS", True) == "INCONCLUSIVE"
     assert primary_verdict("INCONCLUSIVE", "FAILURE", False) == "FAILURE"
+
+
+def test_pit_midrank_and_chi_square_on_synthetic_draws():
+    draws = np.array([0.0, 1.0, 2.0, 3.0])
+    assert pit_midrank(draws, 1.0) == pytest.approx(0.375)
+    assert pit_midrank(draws, -1.0) == 0.0
+    assert pit_midrank(np.arange(10, dtype=float), 9.0) == pytest.approx(0.95)
+    uniform = pit_uniformity(np.linspace(0.05, 0.95, 10))
+    assert uniform["bins"] == 10
+    assert uniform["df"] == 9
+    assert sum(uniform["counts"]) == 10
+    assert uniform["chi_square"] == pytest.approx(0.0)
+    piled = pit_uniformity(np.zeros(20))
+    assert piled["counts"][0] == 20
+    assert piled["chi_square"] > 0.0
 
 
 def test_results_and_report_share_one_verdict(tmp_path, monkeypatch):

@@ -35,17 +35,50 @@ from .dev2018 import (
     _proe_series,
     _roster,
 )
+from .fit import ATT_FLOOR, ROLE_MIN_GAMES
+
+REPORT_STATS = SCORED + ("fantasy_ppr",)
+
+
+def _fantasy_actual(seen) -> float:
+    """PPR points from the box score. The draw summary uses the same weights."""
+    return (
+        float(getattr(seen, "passing_yards")) / 25.0
+        + float(getattr(seen, "passing_tds")) * 4.0
+        - float(getattr(seen, "interceptions")) * 2.0
+        + float(getattr(seen, "rushing_yards")) / 10.0
+        + float(getattr(seen, "rushing_tds")) * 6.0
+        + float(getattr(seen, "receptions"))
+        + float(getattr(seen, "receiving_yards")) / 10.0
+        + float(getattr(seen, "receiving_tds")) * 6.0
+    )
+
+
+def _reported(info: dict, stat: str) -> bool:
+    """Section 7.2 cells. Quarterback rushing uses the attempt-share gate."""
+    if int(info["games"]) < ROLE_MIN_GAMES:
+        return False
+    if stat == "fantasy_ppr":
+        return (
+            (info["position"] == "QB" and info["att_share"] >= ATT_FLOOR)
+            or _gated(info, "targets")
+            or _gated(info, "carries")
+        )
+    if info["position"] == "QB" and stat in {"carries", "rushing_yards", "rushing_tds"}:
+        return info["att_share"] >= ATT_FLOOR
+    return _gated(info, stat)
 from .fit import NAIVE_HALF_LIFE, NAIVE_MIN_GAMES, _scrimmage, load_pbp
 from .pins import assert_allow, assert_v5_replay
 from .run_p7 import (
     NAIVE_STATS,
     OPP_STATS,
     QUANTILE_GRID,
-    OUT,
     call_from_interval,
     crps_from_quantiles,
     ensemble_quantiles,
     holm_success,
+    pit_midrank,
+    pit_uniformity,
     primary_verdict,
     write_result,
 )
@@ -134,6 +167,7 @@ def run_score() -> dict:
     d_b: list[float] = []
     clusters_a: list[str] = []
     clusters_b: list[str] = []
+    pit_values: dict[tuple[str, str], list[float]] = {}
     dropped = 0
     scored_a = 0
     scored_b = 0
@@ -226,14 +260,18 @@ def run_score() -> dict:
                 volume = volumes.get(team, {})
                 row_a = []
                 row_b = []
-                for stat in SCORED:
-                    if not _gated(info, stat):
+                for stat in REPORT_STATS:
+                    if not _reported(info, stat):
                         continue
-                    value = float(getattr(seen, stat))
+                    value = _fantasy_actual(seen) if stat == "fantasy_ppr" else float(getattr(seen, stat))
+                    draws = packed[str(player.player_id)][stat]
                     if not np.isfinite(value):
                         continue
+                    pit_values.setdefault((str(player.position), stat), []).append(pit_midrank(draws, value))
+                    if stat == "fantasy_ppr" or not _gated(info, stat):
+                        continue
                     scale = float(params["crps_scales"][stat])
-                    new_q = ensemble_quantiles(packed[str(player.player_id)][stat])
+                    new_q = ensemble_quantiles(draws)
                     new_crps = crps_from_quantiles(new_q, value)
                     if stat in OPP_STATS:
                         opp_q = _opp_quantiles(profile, stat, volume, imp, signed)
@@ -300,6 +338,10 @@ def run_score() -> dict:
         "n_scored_b": scored_b,
         "bootstrap_reps": BOOTSTRAP_REPS,
         "seed": 20261115,
+        "pit": {
+            f"{position}|{stat}": pit_uniformity(np.asarray(values, dtype=float))
+            for (position, stat), values in sorted(pit_values.items())
+        },
     }
     write_result(payload)
     return payload
