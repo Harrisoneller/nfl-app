@@ -1,0 +1,237 @@
+{
+  "catch_sd": 0.2296562306776658,
+  "comp_sd": 0.1005697485794721,
+  "crps_scale_n": {
+    "attempts_n": 1469,
+    "carries_n": 3126,
+    "completions_n": 1469,
+    "interceptions_n": 1469,
+    "passing_tds_n": 1469,
+    "passing_yards_n": 1469,
+    "receiving_tds_n": 10305,
+    "receiving_yards_n": 10305,
+    "receptions_n": 10305,
+    "rushing_tds_n": 3126,
+    "rushing_yards_n": 3126,
+    "targets_n": 10305
+  },
+  "crps_scales": {
+    "attempts": 10.550513924884438,
+    "carries": 7.1744209670475865,
+    "completions": 7.2257669935680156,
+    "interceptions": 0.9143163297987266,
+    "passing_tds": 1.1785432168319512,
+    "passing_yards": 87.210920044371,
+    "receiving_tds": 0.45601491047854104,
+    "receiving_yards": 33.32785059858709,
+    "receptions": 2.325989732728883,
+    "rushing_tds": 0.5556236085425111,
+    "rushing_yards": 36.8193036355216,
+    "targets": 3.310240079925877
+  },
+  "down_table": [
+    [
+      1.0,
+      0.0,
+      0.0,
+      0.0
+    ],
+    [
+      0.21716538254793047,
+      0.7827151645463776,
+      0.00011945290569193095,
+      0.0
+    ],
+    [
+      0.31808563604680107,
+      0.17264127458302217,
+      0.5091486183719194,
+      0.00012447099825740602
+    ],
+    [
+      0.4683200579290369,
+      0.34983707458363505,
+      0.1572230267921796,
+      0.024619840695148443
+    ],
+    [
+      0.3220071533768146,
+      0.40868924889543445,
+      0.25657479486640017,
+      0.012728802861350726
+    ],
+    [
+      0.3501692267638636,
+      0.30057276750846135,
+      0.32244207237698513,
+      0.026815933350689925
+    ],
+    [
+      0.37031924072476274,
+      0.34339948231233824,
+      0.24935289042277825,
+      0.036928386540120796
+    ],
+    [
+      0.31828391734052114,
+      0.3609613656783468,
+      0.284366576819407,
+      0.03638814016172507
+    ],
+    [
+      0.33210218528778085,
+      0.32379193598030165,
+      0.3047091412742382,
+      0.039396737457679284
+    ],
+    [
+      0.31331241595696996,
+      0.3464813984760197,
+      0.2935903182429404,
+      0.04661586732406992
+    ],
+    [
+      0.2956810631229236,
+      0.3315614617940199,
+      0.3222591362126246,
+      0.0504983388704319
+    ],
+    [
+      0.30256410256410254,
+      0.3169230769230769,
+      0.3230769230769231,
+      0.057435897435897436
+    ],
+    [
+      0.24754098360655738,
+      0.3377049180327869,
+      0.35081967213114756,
+      0.06393442622950819
+    ],
+    [
+      0.24390243902439024,
+      0.2850609756097561,
+      0.38414634146341464,
+      0.08689024390243902
+    ]
+  ],
+  "fit_seasons": [
+    2015,
+    2016,
+    2017
+  ],
+  "funnel_pass_center": 0.04135847994530086,
+  "funnel_pass_gamma": 0.2996407864492287,
+  "int_per_dropback": 0.020863192182410423,
+  "interceptions_observed": 1281.0,
+  "kappa_att": 1.0,
+  "kappa_car": 5.527478792356835,
+  "kappa_tgt": 21.792579357928183,
+  "kneel_rate": 0.39601990049751246,
+  "league_ypa": 6.905376295652112,
+  "league_ypt": 5.81777776489164,
+  "locked": {
+    "attempt_share_floor": 0.4,
+    "carry_share_floor": 0.08,
+    "doubtful_equals_out": true,
+    "eff_prior_pseudo": {
+      "comp": 100.0,
+      "cr": 50.0,
+      "ypa": 150.0,
+      "ypc": 80.0,
+      "ypt": 50.0
+    },
+    "injury_reassign_fraction": 0.675,
+    "late4_seconds": 240.0,
+    "late_leading_pass_cap": 0.15,
+    "late_trailing_pass_floor": 0.92,
+    "n_sims": 10000,
+    "naive_ewma_half_life_games": 4.0,
+    "naive_min_games": 2,
+    "questionable_snap_multiplier": 0.9,
+    "role_min_games": 2,
+    "score_clip_points": 10.0,
+    "share_half_life": {
+      "attempts": 3.0,
+      "carries": 2.0,
+      "targets": 4.0
+    },
+    "shrink_k_games": 8.0,
+    "target_share_floor": 0.04,
+    "team_half_life": 6.0,
+    "two_minute_seconds": 120.0
+  },
+  "pass_logit": {
+    "down2": 0.432053060018222,
+    "down3": 1.76378711884911,
+    "down4": 0.7889398693284898,
+    "intercept": -0.057325786465777205,
+    "last4": 0.11535858432631169,
+    "score": -0.057525279841764615,
+    "two_min": 0.5986249222477329
+  },
+  "pass_td_share": 0.6660106831599663,
+  "pass_td_total": 2369.0,
+  "player_ypa_sd": 0.16687705023448854,
+  "player_ypt_sd": 0.7068604226723855,
+  "procedures": {
+    "fit_crps_scales": "sample sd of role-gated actuals, 2015-17 REG",
+    "fit_down_table": "empirical down mix by play index, 2015-17 REG",
+    "fit_efficiency": "log-rate variance split, script slope, opponent pass-EPA slope",
+    "fit_int_and_td": "INT per dropback and pass share of offensive touchdowns",
+    "fit_pass_logit": "Newton binomial logit on 2015-17 REG scrimmage plays",
+    "fit_proe_sd": "sd of team-game logit pass-rate innovations after an 6-game EWMA, 2015-17",
+    "fit_qb_exit": "depth-chart QB1 attempt share < 0.85, beta moments on partial games, 2015-17",
+    "fit_rates": "attempt-weighted league sack, scramble, throwaway, and kneel rates",
+    "fit_share_concentration": "Dirichlet kappa from shrunk-share second moments",
+    "fit_share_k": "grid MSE of shrunk next-game share, k in {1,2,3,4,6,8,10,12,16}",
+    "fit_slot_priors": "mean share by position and depth bin, 2015-17 REG"
+  },
+  "proe_innovation_n": 1504,
+  "proe_logit_sd": 0.38174617519795845,
+  "qb_exit_beta_a": 1.6748138454859445,
+  "qb_exit_beta_b": 1.528762868366455,
+  "qb_exit_n": 1532,
+  "qb_exit_prob": 0.15600522193211488,
+  "qb_sit_given_exit": 0.6359832635983264,
+  "rec_td_total": 2369.0,
+  "rush_td_total": 1188.0,
+  "sack_rate": 0.05701954397394137,
+  "scramble_given_nosack": 0.06526883020432132,
+  "scramble_rate": 0.061547231270358306,
+  "script_trail_center": 0.40240098643528455,
+  "script_ypa_beta": -0.24394754693809959,
+  "share_k_att": 3.0,
+  "share_k_car": 1.0,
+  "share_k_tgt": 2.0,
+  "share_mse_car": 0.028117806364993583,
+  "share_mse_tgt": 0.0044114779162486555,
+  "slot_priors": {
+    "QB.att.0": 0.8678280563192359,
+    "QB.att.1": 0.9630452494298563,
+    "QB.att.2": 0.4894176930247718,
+    "QB.att.3": 0.42803332180778575,
+    "RB.car.0": 0.3379184527841264,
+    "RB.car.1": 0.44657214100313664,
+    "RB.car.2": 0.24570327650768337,
+    "RB.car.3": 0.20038451309663102,
+    "RB.tgt.0": 0.07597907671187382,
+    "RB.tgt.1": 0.08948996957634028,
+    "RB.tgt.2": 0.06911738265118345,
+    "RB.tgt.3": 0.04902844721467228,
+    "TE.tgt.0": 0.11232391737416088,
+    "TE.tgt.1": 0.14564336584625415,
+    "TE.tgt.2": 0.07749050966992574,
+    "TE.tgt.3": 0.06989370476739011,
+    "WR.tgt.0": 0.15260997508752552,
+    "WR.tgt.1": 0.18487613152987398,
+    "WR.tgt.2": 0.10706598773117744,
+    "WR.tgt.3": 0.07552527273343995
+  },
+  "team_log_sd": 0.2491919136931685,
+  "throwaway_rate": 0.015273668639053217,
+  "ypa_rec_corr": 0.6903876123924934,
+  "ypa_sd": 0.2999075853409306,
+  "ypc_sd": 0.5235976041181898,
+  "ypt_sd": 0.7494986771106718
+}
