@@ -92,8 +92,9 @@ def test_sentry_event_scrub():
     class T(sentry_sdk.transport.Transport):
         def capture_envelope(self, env):
             events.append(env.serialize().decode("utf-8", "replace"))
-    # sentry-sdk 3 does not turn log records into events unless event_level
-    # is set. The scrub still has to run on the envelope when it does.
+    # A log record becomes a Sentry event only at event_level. That is the
+    # 2.x default and is required on 3.x. The scrub still has to run on the
+    # envelope when the event is sent.
     sentry_sdk.init(
         dsn="https://a@b.invalid/1",
         transport=T(),
