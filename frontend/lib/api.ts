@@ -612,8 +612,8 @@ export type StatDistribution = {
   interval_80: [number, number];
   env_multiplier: number;
   anytime_prob?: number;
-  // Present when the mean was blended toward the market-implied value
-  // (price-aware: target_mean uses the de-vigged over price, not just the line).
+  // Retired. Live projections do not attach this. A book line is compared
+  // only after the projection, on the props board, to show edge.
   market_anchor?: {
     line: number;
     target_mean?: number;
@@ -732,8 +732,6 @@ export type LeaderboardPlayer = {
     value_vs_adp: number | null;
     adp_weight: number;
   };
-  consensus_rank_score?: number;
-  consensus_rank?: number;
 };
 
 export type PositionCoverage = {

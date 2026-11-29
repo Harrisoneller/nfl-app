@@ -13,9 +13,10 @@ import { Card } from "@/components/Card";
  * Global model-parameter console.
  *
  * Every tunable in the projection stack — Elo, scoring model, market edge,
- * player engine, prop anchors, defense adjustment, ADP, lever mechanics,
+ * player engine, defense adjustment, ADP display weights, lever mechanics,
  * distributions — declared in the backend registry and editable here without
- * a deploy. Changes are bounds-validated, audited, and live within seconds.
+ * a deploy. Prop-line anchor weights are retired and do not move player
+ * projections. Changes are bounds-validated, audited, and live within seconds.
  *
  * Workflow: edits are STAGED locally first. From the staging bar you can
  * Preview the impact (recomputes this week's slate + player board under the

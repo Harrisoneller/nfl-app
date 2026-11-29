@@ -211,7 +211,22 @@ mean = post_mean × env × weather_mult × injury_mult
 sd   = post_game_sd                                     # multipliers shift means only
 ```
 
-**Consensus-tightening layers** (keep projections near market unless the evidence disagrees):
+**Market-blind player numbers.** Live stat means, quantile grids, fantasy
+totals, board order, and P(over) do not take lines, odds, props, ADP, or
+prediction-market prices as inputs, priors, blend weights, or fit targets.
+The shipped label is
+`player-proj-v2+player-opp-v1+market-blind+team-ctx-v5(mkt)`. The
+`team-ctx-v5(mkt)` suffix is the caveat that volume still scales with the
+game model's implied points, and qb-ridge-v5 still carries `mkt_d` from
+previous games' closing spreads. That caveat stays until P1 switches player
+context to the no-market v5 replay. A book line is compared only after the
+projection, to show edge on the props board. Sleeper trending adds stay
+display-only. The old prop-line blend (including the game-0 quantile shift),
+the season-board ADP shrink, and `sort=consensus` are not on the request
+path. `sort=consensus` falls back to the model fantasy order. The retired
+`props.anchor_*` registry values cannot turn the blend back on.
+
+**Other layers on the same distribution:**
 - **Role share** — Sleeper depth-chart order scales the whole distribution
   (QB2 → ×0.05: winner-take-all; RB/WR/TE decay gently). Per-game history is
   availability-biased (backups only log stats when they start), so without
@@ -221,12 +236,8 @@ sd   = post_game_sd                                     # multipliers shift mean
 - **Positional regression (Marcel)** — every prior is shrunk toward the
   positional starter mean by 3 pseudo-games (`POSITION_SHRINK_K`), heavy for
   thin histories, light for 3-season vets.
-- **Market anchoring** — when ≥2 books post a prop line for the next game,
-  volume/yardage means blend toward the consensus line by 12%/book (cap 40%);
-  response carries `market_anchor {line, books, weight, raw_mean}`. Prop edges
-  are computed off the anchored distribution — residual disagreement only.
 - **Env clamp** — the combined game-environment multiplier is capped to
-  0.75–1.30 so compounding components never produce swings the market doesn't price.
+  0.75–1.30 so compounding components never produce swings larger than the clamp.
 
 **Inputs**
 - Weekly game logs, up to 4 seasons (`nfl-data-py`), keyed by GSIS id
@@ -444,38 +455,31 @@ headline and `admin_override` when an output pin replaced it.
 movement is context only. Admin overrides still supersede the headline and
 are labeled.
 
-**Price-aware prop anchors** (`player_projection_engine.market_implied_mean`,
-`poisson_rate_from_over_prob`). Anchoring now uses the de-vigged over price,
-not just the line: for yardage/volume, `m = line + sd·Φ⁻¹(P(over))` (shift
-capped at ±0.8 sd); for TD/INT props, the threshold price inverts to a
-market-implied Poisson rate — so scoring stats, previously excluded from
-anchoring, now anchor whenever a usable price exists (weight cap 0.30 vs 0.40).
+**Player props, after the projection.** Model P(over) on
+`/players/{id}/over-prob`, the props board, and the edges list is read from
+the market-blind distribution (`projection_over_prob`). The book line and the
+de-vigged price are compared only after that, as `edge = model − market`.
+`market_implied_mean` and `poisson_rate_from_over_prob` are not on this path.
 
 **Fantasy market** (`fantasy_market_service.py`). FantasyFootballCalculator
 ADP (free, keyless, per scoring format) + Sleeper 24h trending adds, matched
 by normalized name. Every leaderboard row carries a `market` block (`adp`,
-ranks, `trending_adds`, `value_vs_adp` = ADP rank − model rank) and a
-`consensus_rank_score` blending model and market ranks; `sort=consensus`
-orders by it. The ADP weight starts at 0.55 preseason and decays 0.045/week to
-a 0.15 floor — the same prior→evidence handoff the Bayesian player engine uses.
+ranks, `trending_adds`, `value_vs_adp` = ADP rank − model rank). That block
+is display and does not reorder the board. `sort=consensus` is retired and
+falls back to `sort=fantasy` (the model composite). Sleeper trending adds
+are display-only. The old ADP weight (0.55 preseason, decay 0.045/week, floor
+0.15) remains in the registry and is not read by the board order.
 
-**Season-board calibration (the "market-blind #3 overall" fix).** Three
-mechanisms keep season fantasy ranks near market unless the evidence earns the
-gap:
+**Season-board calibration.** Two mechanisms still shape season fantasy
+totals. The ADP shrink (`apply_adp_anchor`) does not: board fantasy points
+are the model's, and admin overrides still replace a total outright.
 
-1. *ADP anchor* (`fantasy_market_service.apply_adp_anchor`). Board fantasy
-   projections shrink toward the market-implied level before ranking. The
-   mapping is order-statistics and self-calibrating: the market's positional
-   rank (ADP) is read off OUR OWN projected per-game curve — "market says
-   RB11" becomes "market says he scores like our 11th-best RB". Anchor weight
-   = the decaying ADP weight above; admin overrides still applied after and
-   win outright.
-2. *Stat-class prior shrinkage* (`engine.POSITION_SHRINK_K`, now per class:
+1. *Stat-class prior shrinkage* (`engine.POSITION_SHRINK_K`, per class:
    volume 2, yardage 3, scoring 6). TD/INT rates — the most
    regression-prone stats in football, and the classic way a goal-line back
    gets over-ranked — regress twice as hard toward the positional mean as
    yardage.
-3. *Durability discount* (`engine.availability_rate`). Expected share of the
+2. *Durability discount* (`engine.availability_rate`). Expected share of the
    remaining slate from the player's own games-played history
    (recency-weighted, shrunk toward positional norms: RB 0.87, QB 0.94,
    WR/TE 0.90; floor 0.65). Scales season means only — the untouched sd keeps
@@ -525,9 +529,9 @@ no-op — surfaced as inactive in the admin UI, never a silent distortion.
 
 Every judgment-call constant in the projection stack — Elo K-factor and HFA,
 market blend weights, scoring elasticities, game-script sensitivities, prior
-strength / positional shrink K by stat class, game-env clamps, prop anchor
-caps (including price-implied mean shift), defense shrink/clamps, ADP decay,
-lever elasticities (offense + defense + availability), margin/total sigmas,
+strength / positional shrink K by stat class, game-env clamps, defense
+shrink/clamps, retired ADP-weight knobs, lever elasticities (offense +
+defense + availability), margin/total sigmas,
 weather thresholds/multipliers, injury Doubtful/Questionable multipliers —
 is declared once as a `ParamSpec` in `services/param_registry.py` (key,
 label, description, code default, hard bounds, category, affected surfaces)
