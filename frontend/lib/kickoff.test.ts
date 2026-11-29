@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { easternWallToUtc, formatScheduleKickoff } from "./kickoff.ts";
+import { easternWallToUtc, formatCentralTimestamp, formatScheduleKickoff } from "./kickoff.ts";
 
 test("1:00 PM ET in November is 12:00 PM Central", () => {
   const label = formatScheduleKickoff(
@@ -44,4 +44,16 @@ test("legacy Eastern digits convert once and are not treated as local or UTC", (
   assert.equal(fromWall, fromInstant);
   assert.equal(easternWallToUtc("2026-11-15", "13:00"), "2026-11-15T18:00:00.000Z");
   assert.equal(easternWallToUtc("2026-09-13", "13:00"), "2026-09-13T17:00:00.000Z");
+});
+
+test("a UTC stamp renders in Central time", () => {
+  const label = formatCentralTimestamp("2026-11-29T15:04:00+00:00");
+  assert.ok(label);
+  assert.match(label, /Nov/);
+  assert.match(label, /29/);
+  assert.match(label, /9:04/);
+  assert.match(label, /AM/);
+  assert.match(label, /CST|CDT/);
+  assert.equal(formatCentralTimestamp(null), null);
+  assert.equal(formatCentralTimestamp("not-a-time"), null);
 });

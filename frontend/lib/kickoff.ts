@@ -14,6 +14,21 @@ const CLOCK: Intl.DateTimeFormatOptions = {
   minute: "2-digit",
 };
 
+/** A UTC instant as a short Central time, for model "as of" labels. */
+export function formatCentralTimestamp(iso: string | null | undefined): string | null {
+  if (!iso) return null;
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return null;
+  return new Intl.DateTimeFormat("en-US", {
+    timeZone: "America/Chicago",
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+    timeZoneName: "short",
+  }).format(date);
+}
+
 export function formatKickoffInstant(iso: string, timeZone?: string): string | null {
   const d = new Date(iso);
   if (Number.isNaN(d.getTime())) return null;

@@ -191,7 +191,16 @@ export type GamePrediction = {
     expected_calibration_error?: number | null;
     confidence_tier?: "low" | "medium" | "high";
     model_version?: string;
-    inputs?: PredictionInputs;
+    computed_at?: string | null;
+    projection_source?: string | null;
+    inputs?: PredictionInputs & {
+      v5?: {
+        qb?: {
+          home_qb_name?: string | null;
+          away_qb_name?: string | null;
+        } | null;
+      } | null;
+    };
     explainability?: PredictionExplainability;
     // Headline spread/total/scores/win prob are the model (or an admin
     // override). "market-blend-v1" is a retired basis: if a cached payload
@@ -284,6 +293,8 @@ export type WeekSlateResponse = {
   week: number | null;
   n_games: number;
   model_version: string;
+  /** UTC ISO time of the week-artifact compute. Absent until that artifact refreshes. */
+  computed_at?: string | null;
   weeks: Array<{ week: number; games: number }>;
   partial?: boolean;
   games: WeekSlateGame[];
@@ -442,6 +453,17 @@ export type H2HMatchup = {
     home_score?: number | null;
     away_score?: number | null;
     prediction: GamePrediction["prediction"];
+  } | null;
+  /** Read-time headline. Same numbers as the week slate when the game is on it. */
+  projection?: {
+    model_version?: string | null;
+    prediction_basis?: string | null;
+    projection_source?: string | null;
+    computed_at?: string | null;
+    qb?: {
+      home_qb_name?: string | null;
+      away_qb_name?: string | null;
+    } | null;
   } | null;
   market_context?: {
     market?: {
