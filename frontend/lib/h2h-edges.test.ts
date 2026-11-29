@@ -1,0 +1,179 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+
+import {
+  EDGE_BIG_AT,
+  EDGE_EVEN_BELOW,
+  EARLY_SEASON_GAMES,
+  NOTE_MAX,
+  assembleMarketLines,
+  buildSample,
+  buildStyle,
+  buildUnitEdges,
+  favoredSide,
+  labelForGap,
+  marginHistogram,
+  matchupNotes,
+  renderNote,
+} from "./h2h-edges.ts";
+
+function card(percentile: number, value = 0) {
+  return { percentile, value, higher_is_better: true };
+}
+
+test("gap thresholds match the documented constants", () => {
+  assert.equal(EDGE_EVEN_BELOW, 12);
+  assert.equal(EDGE_BIG_AT, 25);
+  assert.equal(EARLY_SEASON_GAMES, 4);
+  assert.equal(labelForGap(null), null);
+  assert.equal(labelForGap(0), "Even");
+  assert.equal(labelForGap(11.99), "Even");
+  assert.equal(labelForGap(-11.99), "Even");
+  assert.equal(labelForGap(12), "Edge");
+  assert.equal(labelForGap(-12), "Edge");
+  assert.equal(labelForGap(24.99), "Edge");
+  assert.equal(labelForGap(25), "Big edge");
+  assert.equal(labelForGap(-40), "Big edge");
+  assert.equal(favoredSide(11), "even");
+  assert.equal(favoredSide(12), "offense");
+  assert.equal(favoredSide(-18), "defense");
+});
+
+test("notes use the biggest gaps and name the substitute", () => {
+  const edges = buildUnitEdges(
+    { season: 2025, metrics: { off_pass_epa_per_play: card(90, 0.16), def_epa_per_play: card(80, 0.01) } },
+    { season: 2025, metrics: { off_pass_epa_per_play: card(40, 0.02), def_epa_per_play: card(20, 0.1) } },
+    "DAL",
+    "PHI",
+  );
+  const lane = edges.phases[0].lanes[0];
+  assert.equal(lane.substitute, true);
+  assert.equal(lane.a.gap, 70);
+  assert.equal(lane.a.label, "Big edge");
+  assert.equal(lane.b.favored_team, "DAL");
+  const notes = matchupNotes(edges);
+  assert.ok(notes.length >= 1 && notes.length <= NOTE_MAX);
+  assert.deepEqual(notes, [
+    renderNote({
+      offense: "DAL", defense: "PHI", phase_label: "Pass", metric_label: "EPA / play",
+      label: "Big edge", favored: "offense", offense_percentile: 90, defense_percentile: 20,
+      substitute_note: lane.substitute_note,
+    }),
+    renderNote({
+      offense: "PHI", defense: "DAL", phase_label: "Pass", metric_label: "EPA / play",
+      label: "Big edge", favored: "defense", offense_percentile: 40, defense_percentile: 80,
+      substitute_note: lane.substitute_note,
+    }),
+  ]);
+  assert.match(notes[0], /^DAL has a big edge in Pass EPA \/ play against PHI's defense:/);
+  assert.match(notes[0], /90th offense versus 20th defense/);
+  assert.match(notes[0], /Pass defense is not split/);
+  const blob = notes.join(" ").toLowerCase();
+  for (const banned of ["sasser", "cover", "over/under", "market edge", "vs market"]) {
+    assert.equal(blob.includes(banned), false, banned);
+  }
+});
+
+test("note generator caps at five", () => {
+  const a: Record<string, ReturnType<typeof card>> = {};
+  const b: Record<string, ReturnType<typeof card>> = {};
+  const pairs: [string, string, number, number, number, number][] = [
+    ["off_pass_epa_per_play", "def_epa_per_play", 90, 10, 40, 80],
+    ["off_rush_epa_per_play", "def_epa_per_play", 70, 10, 55, 80],
+    ["off_epa_per_play", "def_epa_per_play", 60, 10, 50, 80],
+    ["off_success_rate", "def_success_rate", 88, 20, 44, 70],
+    ["off_third_down_pct", "def_third_down_pct", 95, 5, 30, 60],
+    ["off_red_zone_td_pct", "def_red_zone_td_pct", 77, 15, 48, 62],
+    ["off_explosive_play_rate", "def_explosive_play_rate", 66, 22, 41, 58],
+  ];
+  for (const [off, def, aOff, bDef, bOff, aDef] of pairs) {
+    a[off] = card(aOff);
+    a[def] = card(aDef);
+    b[off] = card(bOff);
+    b[def] = card(bDef);
+  }
+  const notes = matchupNotes(buildUnitEdges({ season: 2025, metrics: a }, { season: 2025, metrics: b }, "DAL", "PHI"));
+  assert.equal(notes.length, NOTE_MAX);
+  assert.match(notes[0], /^DAL has a big edge in 3rd\/4th down Conversion rate/);
+  assert.match(notes[0], /95th/);
+});
+
+test("an even matchup is not called an edge", () => {
+  const text = renderNote({
+    offense: "DAL", defense: "PHI", phase_label: "Rush", metric_label: "EPA / play",
+    label: "Even", favored: "even", offense_percentile: 51.2, defense_percentile: 49.4,
+  });
+  assert.equal(text, "DAL and PHI are even in Rush EPA / play: 51st offense versus 49th defense.");
+  assert.equal(text.toLowerCase().includes("edge"), false);
+});
+
+test("histogram uses the existing interval and has no market probabilities", () => {
+  const hist = marginHistogram({
+    expected_margin: 2,
+    margin_sd: 10,
+    margin_interval_80: [-10.8, 14.8],
+    home_score_range_80: [14, 30],
+    away_score_range_80: [12, 28],
+  });
+  assert.equal(hist.bins.length, 16);
+  const peak = hist.bins.reduce((best, bin) => (bin.density > best.density ? bin : best));
+  const width = hist.bins[0].hi - hist.bins[0].lo;
+  assert.ok(Math.abs(peak.mid - 2) <= width + 0.05);
+  assert.ok(hist.bins.some((bin) => bin.in_interval_80));
+  const blob = JSON.stringify(hist).toLowerCase();
+  assert.equal(blob.includes("cover"), false);
+  assert.equal(blob.includes("over_prob"), false);
+});
+
+test("market lines are opener versus current", () => {
+  const lines = assembleMarketLines({
+    current_spread: -3.5, current_total: 47, open_spread: -2.5, open_total: 45.5,
+    open_at: "2026-11-01T12:00:00+00:00", current_at: "2026-11-20T12:00:00+00:00",
+  });
+  assert.equal(lines.spread_movement, -1);
+  assert.equal(lines.total_movement, 1.5);
+  assert.equal("edge" in lines, false);
+});
+
+test("early sample badge uses games played", () => {
+  const early = buildSample({
+    record: { a: { wins: 0, losses: 0, ties: 0 }, b: { wins: 0, losses: 0 }, season: 2025 },
+    profile: {
+      a: { season: 2025, record: { wins: 1, losses: 1, ties: 0 } },
+      b: { season: 2025, record: { wins: 2, losses: 0, ties: 0 } },
+    },
+  });
+  assert.equal(early.a.games, 2);
+  assert.equal(early.early, true);
+  const full = buildSample({
+    profile: {
+      a: { season: 2025, record: { wins: 3, losses: 1, ties: 0 } },
+      b: { season: 2025, record: { wins: 4, losses: 0, ties: 0 } },
+    },
+  });
+  assert.equal(full.early, false);
+});
+
+test("style fingerprint labels substitutes", () => {
+  const style = buildStyle(
+    { metrics: {
+      pass_rate_neutral: card(73.4, 0.483),
+      off_plays_per_game: card(95.3, 64.8824),
+      off_explosive_play_rate: card(70.3, 0.0626),
+      sacks_per_game: card(29.7, 2.0588),
+    } },
+    { metrics: {} },
+    "DAL",
+    "PHI",
+  );
+  const byId = Object.fromEntries(style.a.items.map((item) => [item.id, item]));
+  assert.equal(byId.neutral_pass.display, "48.3%");
+  assert.equal(byId.neutral_pass.substitute, false);
+  assert.equal(byId.pace.metric, "off_plays_per_game");
+  assert.match(byId.pace.note, /plays per game/);
+  assert.equal(byId.fourth.display, "—");
+  assert.match(byId.fourth.note, /not in the stored aggregate/);
+  assert.equal(byId.pressure.metric, "sacks_per_game");
+  assert.match(byId.pressure.note, /sacks per game/);
+  assert.equal(byId.explosive.display, "6.3%");
+});

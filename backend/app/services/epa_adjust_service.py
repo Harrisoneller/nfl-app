@@ -235,4 +235,64 @@ def compute_adjusted_metrics(
     # Context metrics ride along un-adjusted.
     for tm, ctx in context_metrics(pbp).items():
         out.setdefault(tm, {}).update(ctx)
+
+    # Phase splits (pass, rush, early downs, 3rd/4th, red zone). Same ridge,
+    # smaller slices. A slice that is too thin is skipped rather than published.
+    try:
+        for tm, metrics in phase_adjusted_metrics(pbp).items():
+            out.setdefault(tm, {}).update(metrics)
+    except Exception as e:  # noqa: BLE001 — phase layer must not sink the core fit
+        log.warning("epa_phase_adjust_failed", error=str(e)[:200])
+
+    if prior and pw > 0:
+        for tm, row in out.items():
+            p = prior.get(tm) or {}
+            gp = row.get("adj_games_played") or 0
+            w_prior = pw / (pw + gp) if (pw + gp) > 0 else 0.0
+            for key, value in list(row.items()):
+                if key in ADJUSTED_KEYS or not str(key).startswith("adj_"):
+                    continue
+                pv = p.get(key)
+                if isinstance(pv, (int, float)) and isinstance(value, (int, float)):
+                    row[key] = (1 - w_prior) * float(value) + w_prior * (0.5 * float(pv))
+    return out
+
+
+def phase_adjusted_metrics(pbp: pd.DataFrame) -> dict[str, dict[str, float]]:
+    """Opponent-adjusted EPA and success rate by phase.
+
+    Keys match the H2H unit-edge catalog (``adj_off_pass_epa_per_play`` and
+    the rush / early / late / rz twins). ``late`` is 3rd and 4th down.
+    ``rz`` is inside the opponent 20.
+    """
+    if pbp is None or len(pbp) == 0:
+        return {}
+    slices: dict[str, pd.DataFrame] = {}
+    if "play_type" in pbp.columns:
+        slices["pass"] = pbp[pbp["play_type"] == "pass"]
+        slices["rush"] = pbp[pbp["play_type"] == "run"]
+    if "down" in pbp.columns:
+        down = pd.to_numeric(pbp["down"], errors="coerce")
+        slices["early"] = pbp[down.isin([1, 2])]
+        slices["late"] = pbp[down.isin([3, 4])]
+    if "yardline_100" in pbp.columns:
+        yard = pd.to_numeric(pbp["yardline_100"], errors="coerce")
+        slices["rz"] = pbp[yard <= 20]
+
+    lam = _ridge_lambda()
+    out: dict[str, dict[str, float]] = {}
+    for name, frame in slices.items():
+        rows = game_level_rows(frame)
+        if rows.empty or len(rows) < 16:
+            continue
+        if rows["epa"].notna().sum() < 16 or rows["success"].notna().sum() < 16:
+            continue
+        off_epa, def_epa = ridge_adjust(rows, "epa", lam)
+        off_sr, def_sr = ridge_adjust(rows, "success", lam)
+        for tm in set(off_epa) | set(def_epa) | set(off_sr) | set(def_sr):
+            row = out.setdefault(tm, {})
+            row[f"adj_off_{name}_epa_per_play"] = off_epa.get(tm, 0.0)
+            row[f"adj_def_{name}_epa_per_play"] = def_epa.get(tm, 0.0)
+            row[f"adj_off_{name}_success_rate"] = off_sr.get(tm, 0.0)
+            row[f"adj_def_{name}_success_rate"] = def_sr.get(tm, 0.0)
     return out

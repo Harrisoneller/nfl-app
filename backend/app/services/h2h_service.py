@@ -9,7 +9,8 @@ from __future__ import annotations
 import asyncio
 import math
 from collections import defaultdict
-from statistics import fmean, pstdev
+from datetime import UTC, datetime
+from statistics import fmean, median, pstdev
 from typing import Any
 
 import pandas as pd
@@ -22,6 +23,7 @@ from ..models.game import Game
 from ..utils.seasons import current_or_upcoming_season, latest_completed_season
 from ..utils.teams import canonical_team
 from . import analytics_service, artifact_cache, betting_service, elo_service, predictions_service
+from .h2h_matchup import assemble_market_lines, present_h2h
 
 log = get_logger(__name__)
 _nfl = NflDataPyAdapter()
@@ -63,7 +65,7 @@ async def head_to_head(
     a = canonical_team(a_raw) or a_raw
     b = canonical_team(b_raw) or b_raw
     if a == b:
-        return {"error": "Pick two different teams"}  # never cache the error case
+        return _finish({"error": "Pick two different teams"})  # never cache the error case
     season = season or current_or_upcoming_season()
 
     final_count = _final_games_count(db, season)
@@ -91,7 +93,7 @@ async def head_to_head(
     )
     if fallback is None:
         try:
-            return await asyncio.shield(compute_task)
+            return _finish(await asyncio.shield(compute_task))
         except asyncio.CancelledError:
             # Outer budget tripped before any cache existed — let the router
             # serve its summary fallback. Background compute keeps running and
@@ -99,23 +101,26 @@ async def head_to_head(
             log.warning("h2h_cold_compute_shielded_for_background", key=key)
             raise
     try:
-        return await asyncio.wait_for(asyncio.shield(compute_task), timeout=RECOMPUTE_BUDGET_SECONDS)
+        cached = await asyncio.wait_for(
+            asyncio.shield(compute_task), timeout=RECOMPUTE_BUDGET_SECONDS,
+        )
+        return _finish(cached)
     except asyncio.TimeoutError:
         log.warning("h2h_recompute_timed_out_serving_stale", key=key, stale_key=fallback["key"])
-        return _with_stale_cache_meta(
+        return _finish(_with_stale_cache_meta(
             fallback["payload"],
             requested_key=key,
             stale_key=fallback["key"],
             reason="timeout",
-        )
+        ))
     except Exception as e:  # noqa: BLE001
         log.warning("h2h_recompute_failed_serving_stale", key=key, error=str(e)[:160])
-        return _with_stale_cache_meta(
+        return _finish(_with_stale_cache_meta(
             fallback["payload"],
             requested_key=key,
             stale_key=fallback["key"],
             reason="compute_error",
-        )
+        ))
 
 
 def _final_games_count(db: Session, season: int) -> int:
@@ -146,6 +151,19 @@ def _latest_cached_h2h(a: str, b: str, season: int) -> dict[str, Any] | None:
             local.close()
     except Exception:  # noqa: BLE001
         return None
+
+
+def _finish(payload: Any) -> Any:
+    """Attach unit edges on the way out and drop market-edge fields.
+
+    Enrichment is pure, so a warm cache hit stays a cache hit. Old payloads
+    that still carry a model-versus-market block lose it here.
+    """
+    try:
+        return present_h2h(payload)
+    except Exception as e:  # noqa: BLE001 — the page can still render the raw payload
+        log.warning("h2h_present_failed", error=str(e)[:160])
+        return payload
 
 
 def _with_stale_cache_meta(
@@ -280,15 +298,19 @@ async def _compute_head_to_head(
     # ---- Betting splits when these two play each other ----------------------
     # (Not enriched with line edges — just historical results.)
 
+    home_id = (predicted_game or {}).get("home_team")
+    away_id = (predicted_game or {}).get("away_team")
     result = {
         "team_a": a,
         "team_b": b,
         "season": season,
+        "as_of": datetime.now(UTC).replace(microsecond=0).isoformat(),
         "elo": {"a": round(elo_a, 1), "b": round(elo_b, 1)},
         "grade": {"a": grade_a, "b": grade_b},
         "record": {"a": record_a, "b": record_b, "season": last_completed},
         "predicted_matchup": predicted_game,
         "market_context": market_context,
+        "market_lines": _posted_line_history(db, market_context, home_id, away_id),
         "decision_metrics": decision_metrics,
         "profile": {
             "a": profile_a, "b": profile_b,
@@ -685,18 +707,70 @@ def _decision_metrics(
             ),
         })
 
-    if market_context and market_context.get("market_delta"):
-        delta = market_context["market_delta"]
-        spread_delta = delta.get("spread")
-        if isinstance(spread_delta, (int, float)):
-            out.append({
-                "key": "market_delta_spread",
-                "label": "Model vs market spread delta",
-                "value": round(float(spread_delta), 2),
-                "favored": predicted_game.get("home_team") if spread_delta > 0 else predicted_game.get("away_team"),
-                "detail": "Positive means market is more home-favoring than our model.",
-            })
     return out[:5]
+
+
+def _posted_line_history(
+    db: Session,
+    market_context: dict[str, Any] | None,
+    home_id: str | None,
+    away_id: str | None,
+) -> dict[str, Any]:
+    """Opener and current spread/total. The model is not an input.
+
+    Snapshots are read inside the cached compose, not on a warm cache hit.
+    A missing table or a pair with no history just leaves the opener blank.
+    """
+    posted = (market_context or {}).get("market") if isinstance(market_context, dict) else None
+    posted = posted if isinstance(posted, dict) else {}
+    current_spread = posted.get("market_spread_home")
+    current_total = posted.get("market_total")
+    open_spread = open_total = None
+    open_at = current_at = None
+    if home_id and away_id:
+        try:
+            from ..models.odds_snapshot import OddsSnapshot
+
+            rows = (
+                db.query(OddsSnapshot)
+                .filter(
+                    OddsSnapshot.home_team_id == home_id,
+                    OddsSnapshot.away_team_id == away_id,
+                )
+                .order_by(OddsSnapshot.captured_at.asc())
+                .all()
+            )
+            groups: dict[Any, list] = defaultdict(list)
+            for row in rows:
+                if row.home_spread is None and row.total is None:
+                    continue
+                groups[row.captured_at].append(row)
+            times = sorted(groups)
+            if times:
+                def _med(group: list, attr: str) -> float | None:
+                    vals = [getattr(r, attr) for r in group if getattr(r, attr) is not None]
+                    return float(median(vals)) if vals else None
+
+                open_spread = _med(groups[times[0]], "home_spread")
+                open_total = _med(groups[times[0]], "total")
+                open_at = times[0].isoformat() if hasattr(times[0], "isoformat") else str(times[0])
+                snap_spread = _med(groups[times[-1]], "home_spread")
+                snap_total = _med(groups[times[-1]], "total")
+                if snap_spread is not None:
+                    current_spread = snap_spread
+                if snap_total is not None:
+                    current_total = snap_total
+                current_at = times[-1].isoformat() if hasattr(times[-1], "isoformat") else str(times[-1])
+        except Exception as e:  # noqa: BLE001 — lines are context, not the page
+            log.debug("h2h_line_history_unavailable", error=str(e)[:160])
+    return assemble_market_lines(
+        current_spread=current_spread,
+        current_total=current_total,
+        open_spread=open_spread,
+        open_total=open_total,
+        open_at=open_at,
+        current_at=current_at,
+    )
 
 
 def _safe_int(v) -> int | None:

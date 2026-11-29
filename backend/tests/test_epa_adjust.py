@@ -99,6 +99,18 @@ def test_more_shrinkage_with_higher_lambda():
     assert abs(off_hi["AAA"]) < abs(off_lo["AAA"])
 
 
+def test_phase_adjustment_ranks_the_same_offense():
+    pbp = _synthetic_pbp(OFF, DEF)
+    pbp["down"] = (pbp.index % 4) + 1
+    pbp["yardline_100"] = 50
+    pbp.loc[pbp.index % 7 == 0, "yardline_100"] = 10
+    out = epa_adjust_service.phase_adjusted_metrics(pbp)
+    assert out["AAA"]["adj_off_pass_epa_per_play"] > out["DDD"]["adj_off_pass_epa_per_play"]
+    assert "adj_off_early_epa_per_play" in out["AAA"]
+    assert "adj_def_late_success_rate" in out["AAA"]
+    assert "adj_off_rz_epa_per_play" in out["AAA"]
+
+
 def test_compute_adjusted_metrics_end_to_end_with_prior():
     pbp = _synthetic_pbp(OFF, DEF)
     prior = {"AAA": {k: 0.0 for k in epa_adjust_service.ADJUSTED_KEYS}}
