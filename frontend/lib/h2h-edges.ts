@@ -688,13 +688,25 @@ function recordBlock(
   };
 }
 
+export type ProfileBasis = "current" | "prior_season_fallback";
+
+export function profileSeasonLabel(
+  season: number | null | undefined,
+  basis: string | null | undefined,
+): string | null {
+  if (typeof season !== "number" || !Number.isFinite(season)) return null;
+  if (basis === "prior_season_fallback") return `${season} season (early-season fallback)`;
+  return `${season} season`;
+}
+
 export function buildSample(payload: {
+  profile_season?: number | null;
   profile?: { a?: Profile; b?: Profile };
   record?: { a?: { wins?: number; losses?: number; ties?: number }; b?: { wins?: number; losses?: number; ties?: number }; season?: number };
 }): SampleInfo {
   const a = recordBlock(payload.profile?.a, payload.record?.a);
   const b = recordBlock(payload.profile?.b, payload.record?.b);
-  const season = payload.profile?.a?.season ?? payload.profile?.b?.season ?? payload.record?.season ?? null;
+  const season = payload.profile_season ?? payload.profile?.a?.season ?? payload.profile?.b?.season ?? payload.record?.season ?? null;
   const early = (games: number | null) => typeof games === "number" && games < EARLY_SEASON_GAMES;
   return { season, a, b, early: early(a.games) || early(b.games), early_below: EARLY_SEASON_GAMES };
 }
@@ -707,6 +719,9 @@ export type H2HView = {
   sample: SampleInfo;
   market_lines: MarketLines;
   as_of: string | null;
+  profile_season: number | null;
+  profile_basis: ProfileBasis | null;
+  profile_season_label: string | null;
 };
 
 export function buildProjection(predicted: {
@@ -768,6 +783,8 @@ type LooseH2H = {
   team_a?: string;
   team_b?: string;
   as_of?: string | null;
+  profile_season?: number | null;
+  profile_basis?: ProfileBasis | null;
   profile?: { a?: Profile; b?: Profile };
   record?: SampleInfo extends never ? never : {
     a?: { wins?: number; losses?: number; ties?: number };
@@ -790,6 +807,12 @@ export function presentH2H(payload: LooseH2H): H2HView {
   const profileA = payload.profile?.a;
   const profileB = payload.profile?.b;
   const unit = payload.unit_edges ?? buildUnitEdges(profileA, profileB, teamA, teamB);
+  const profileSeason = typeof payload.profile_season === "number"
+    ? payload.profile_season
+    : unit.profile_season;
+  const profileBasis = payload.profile_basis === "current" || payload.profile_basis === "prior_season_fallback"
+    ? payload.profile_basis
+    : null;
   const posted = payload.market_context?.market;
   const predMarket = (payload.predicted_matchup as { prediction?: { market?: { spread_home?: number | null; total?: number | null } } } | null)
     ?.prediction?.market;
@@ -805,5 +828,8 @@ export function presentH2H(payload: LooseH2H): H2HView {
     sample: payload.sample ?? buildSample(payload),
     market_lines: lines,
     as_of: payload.as_of ?? lines.as_of ?? null,
+    profile_season: profileSeason,
+    profile_basis: profileBasis,
+    profile_season_label: profileSeasonLabel(profileSeason, profileBasis),
   };
 }

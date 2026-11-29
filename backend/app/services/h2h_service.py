@@ -42,6 +42,14 @@ ACTIVE_TTL = 60 * 60 * 24  # 24h
 RECOMPUTE_BUDGET_SECONDS = 2.5
 PREWARM_CONCURRENCY = 8
 
+# Completed regular-season weeks required before unit bars, the team profile,
+# and the W-L record leave the prior season. The slate week is one ahead of
+# the last completed week, so 3 means "week 4 or later." Weeks 1-3 stay on
+# the prior season.
+MIN_COMPLETED_REG_WEEKS_FOR_CURRENT_PROFILE = 3
+PROFILE_BASIS_CURRENT = "current"
+PROFILE_BASIS_PRIOR_SEASON = "prior_season_fallback"
+
 # Strong refs to background compute tasks so they aren't GC'd mid-flight.
 # Pattern: `asyncio.shield` keeps a task alive when the caller is cancelled, but
 # without a hard reference somewhere, Python may garbage-collect a "fire and
@@ -83,12 +91,15 @@ async def head_to_head(
     ttl = None if is_completed else ACTIVE_TTL
     # Profile season matches _compute_head_to_head. Including the aggregate
     # revision means a worker materialize changes this key on its own.
-    profile_season = season - 1 if season > latest_completed_season() else season
+    profile_season, _basis = await resolve_profile_season(season)
     agg_rev = await analytics_service._aggregate_revision(profile_season)
     # lines3: opener/current are one event id's pregame captures.
     # sched: the meeting is the nflverse release row, and pregame stops
     # five minutes before that kickoff.
     key = f"{a}:{b}:{season}:v{final_count}:agg{agg_rev}:lines3:sched"
+    # cs1: profile and record follow the current season, or the early fallback.
+    # Kept on its own line so a headline suffix on the stem stays a separate edit.
+    key = f"{key}:cs1"
     cache_args = dict(
         kind="h2h",
         key=key,
@@ -220,6 +231,59 @@ def _with_stale_cache_meta(
     return out
 
 
+def _profile_clock() -> datetime:
+    """Clock for the profile-season rule. Tests replace this."""
+    return datetime.now(UTC)
+
+
+async def resolve_profile_season(
+    season: int, now: datetime | None = None,
+) -> tuple[int, str]:
+    """Season for the unit bars, team profile, and W-L record.
+
+    A finished season uses itself (``profile_basis`` ``current``). The
+    in-progress season uses itself once at least
+    ``MIN_COMPLETED_REG_WEEKS_FOR_CURRENT_PROFILE`` regular-season weeks are
+    behind the current slate and that season's team aggregates are already
+    materialized. Otherwise the prior season, with
+    ``prior_season_fallback``, so weeks 1-3 and a missed derive don't
+    draw empty bars from a season that has no rates yet.
+    """
+    if season <= latest_completed_season():
+        return season, PROFILE_BASIS_CURRENT
+    clock = now or _profile_clock()
+    if await _current_profile_ready(season, clock):
+        return season, PROFILE_BASIS_CURRENT
+    return season - 1, PROFILE_BASIS_PRIOR_SEASON
+
+
+async def _current_profile_ready(season: int, now: datetime) -> bool:
+    """True when the slate is past week 3 and current-season aggregates exist.
+
+    Aggregates are the rows the 06:15/18:15 UTC derive materializes. This
+    read does not compute them from play-by-play.
+    """
+    week = await _slate_week(season, now)
+    completed = 0 if week is None else week - 1
+    if completed < MIN_COMPLETED_REG_WEEKS_FOR_CURRENT_PROFILE:
+        return False
+    aggs = await analytics_service._team_pbp_aggregates(
+        season, allow_live_fallback=False,
+    )
+    return bool(aggs)
+
+
+async def _slate_week(season: int, now: datetime) -> int | None:
+    """Current regular-season week, or None when the schedule is missing."""
+    df = await _nfl.schedules_df(season)
+    if df is None or len(df) == 0:
+        return None
+    week = predictions_service._next_unplayed_reg_week(df, now)
+    if week is None:
+        return None
+    return int(week)
+
+
 async def _compute_head_to_head(
     db: Session, a: str, b: str, season: int,
 ) -> dict[str, Any]:
@@ -231,10 +295,11 @@ async def _compute_head_to_head(
     grade_a = elo_service.rating_to_grade(elo_a)
     grade_b = elo_service.rating_to_grade(elo_b)
 
-    # Latest-completed-season record for context
-    last_completed = latest_completed_season()
-    record_a = await analytics_service._team_record(a, last_completed)
-    record_b = await analytics_service._team_record(b, last_completed)
+    # Same season the unit bars use. Early in the year, or when this season's
+    # aggregates are not materialized yet, that is the prior season.
+    profile_season, profile_basis = await resolve_profile_season(season)
+    record_a = await analytics_service._team_record(a, profile_season)
+    record_b = await analytics_service._team_record(b, profile_season)
 
     # ---- Predicted matchup ---------------------------------------------------
     # If the two teams play in the current season, surface the game prediction.
@@ -293,7 +358,6 @@ async def _compute_head_to_head(
         _attach_displayed_market(predicted_game.get("prediction"), market_context)
 
     # ---- Profile delta + cross-side matchup breakdown ----------------------
-    profile_season = season - 1 if season > last_completed else season
     profile_a = await analytics_service.team_profile(a, season=profile_season)
     profile_b = await analytics_service.team_profile(b, season=profile_season)
     # League distribution for the SAME season the profiles came from — needed to
@@ -337,7 +401,9 @@ async def _compute_head_to_head(
         "as_of": datetime.now(UTC).replace(microsecond=0).isoformat(),
         "elo": {"a": round(elo_a, 1), "b": round(elo_b, 1)},
         "grade": {"a": grade_a, "b": grade_b},
-        "record": {"a": record_a, "b": record_b, "season": last_completed},
+        "record": {"a": record_a, "b": record_b, "season": profile_season},
+        "profile_season": profile_season,
+        "profile_basis": profile_basis,
         "predicted_matchup": predicted_game,
         "market_context": market_context,
         "market_lines": _posted_line_history(

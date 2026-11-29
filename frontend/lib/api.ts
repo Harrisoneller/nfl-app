@@ -422,6 +422,8 @@ export type H2HMatchup = {
   team_a: string;
   team_b: string;
   season: number;
+  profile_season?: number;
+  profile_basis?: "current" | "prior_season_fallback";
   elo: { a: number; b: number };
   grade: { a: string; b: string };
   record: { a: { wins: number; losses: number; ties: number }; b: { wins: number; losses: number; ties: number }; season: number };

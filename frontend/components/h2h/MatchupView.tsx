@@ -58,8 +58,8 @@ export function MatchupView({
       >
         <div className="flex flex-wrap items-center gap-2 text-[11px] uppercase tracking-wider text-muted mb-3">
           <span>Head-to-head · {data.season}</span>
-          {view.sample.season != null && (
-            <span>Profile {view.sample.season}</span>
+          {view.profile_season_label && (
+            <span>{view.profile_season_label}</span>
           )}
           {view.sample.early && (
             <span className="rounded-full border border-amber-400/50 px-2 py-0.5 text-amber-300 normal-case tracking-normal">
@@ -80,7 +80,12 @@ export function MatchupView({
       <section className="panel p-4 md:p-5 space-y-4">
         <div className="flex items-start justify-between gap-3">
           <div>
-            <h2 className="font-semibold">Unit edges</h2>
+            <div className="flex flex-wrap items-baseline gap-2">
+              <h2 className="font-semibold">Unit edges</h2>
+              {view.profile_season_label && (
+                <span className="text-[11px] text-muted">{view.profile_season_label}</span>
+              )}
+            </div>
             <p className="text-[11px] text-muted mt-1 max-w-xl">
               Each bar is that team&apos;s offense against the other team&apos;s defense.
               Bar length is the offense percentile. The tick is the defense percentile.
