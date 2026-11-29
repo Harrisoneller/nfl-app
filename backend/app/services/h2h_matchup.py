@@ -464,13 +464,9 @@ def finalize_label(
     label = label_for_gap(gap)
     if label is None or gap is None:
         return None, None
-    if label != "Even" and epa:
-        if (
-            off_value is None
-            or def_value is None
-            or abs(float(off_value) - float(def_value)) < EPA_EDGE_MIN
-        ):
-            label = "Even"
+    raw_gap = None if off_value is None or def_value is None else abs(float(off_value) - float(def_value))
+    if label != "Even" and epa and (raw_gap is None or raw_gap < EPA_EDGE_MIN):
+        label = "Even"
     if label == "Big edge" and (
         (isinstance(games_a, int) and games_a < EARLY_SEASON_GAMES)
         or (isinstance(games_b, int) and games_b < EARLY_SEASON_GAMES)
