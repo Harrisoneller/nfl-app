@@ -212,13 +212,19 @@ sd   = post_game_sd                                     # multipliers shift mean
 ```
 
 **Market-blind player numbers.** Live stat means, quantile grids, fantasy
-totals, and P(over) do not take lines, odds, props, ADP, or prediction-market
-prices as inputs, priors, blend weights, or fit targets. The shipped label is
-`player-proj-v2+player-opp-v1+market-blind`. A book line is compared only
-after the projection, to show edge on the props board. Sleeper trending adds
-stay display-only. The old prop-line blend (including the game-0 quantile
-shift) and the season-board ADP shrink are not on the request path, and the
-retired `props.anchor_*` registry values cannot turn them back on.
+totals, board order, and P(over) do not take lines, odds, props, ADP, or
+prediction-market prices as inputs, priors, blend weights, or fit targets.
+The shipped label is
+`player-proj-v2+player-opp-v1+market-blind+team-ctx-v5(mkt)`. The
+`team-ctx-v5(mkt)` suffix is the caveat that volume still scales with the
+game model's implied points, and qb-ridge-v5 still carries `mkt_d` from
+previous games' closing spreads. That caveat stays until P1 switches player
+context to the no-market v5 replay. A book line is compared only after the
+projection, to show edge on the props board. Sleeper trending adds stay
+display-only. The old prop-line blend (including the game-0 quantile shift),
+the season-board ADP shrink, and `sort=consensus` are not on the request
+path. `sort=consensus` falls back to the model fantasy order. The retired
+`props.anchor_*` registry values cannot turn the blend back on.
 
 **Other layers on the same distribution:**
 - **Role share** — Sleeper depth-chart order scales the whole distribution
@@ -459,10 +465,10 @@ de-vigged price are compared only after that, as `edge = model − market`.
 ADP (free, keyless, per scoring format) + Sleeper 24h trending adds, matched
 by normalized name. Every leaderboard row carries a `market` block (`adp`,
 ranks, `trending_adds`, `value_vs_adp` = ADP rank − model rank). That block
-is display. `sort=consensus` can order rows by a model+ADP rank score; it
-does not change projected points. Sleeper trending adds are display-only.
-The ADP weight starts at 0.55 preseason and decays 0.045/week to a 0.15
-floor, and that weight is the consensus-sort weight only.
+is display and does not reorder the board. `sort=consensus` is retired and
+falls back to `sort=fantasy` (the model composite). Sleeper trending adds
+are display-only. The old ADP weight (0.55 preseason, decay 0.045/week, floor
+0.15) remains in the registry and is not read by the board order.
 
 **Season-board calibration.** Two mechanisms still shape season fantasy
 totals. The ADP shrink (`apply_adp_anchor`) does not: board fantasy points
@@ -524,7 +530,7 @@ no-op — surfaced as inactive in the admin UI, never a silent distortion.
 Every judgment-call constant in the projection stack — Elo K-factor and HFA,
 market blend weights, scoring elasticities, game-script sensitivities, prior
 strength / positional shrink K by stat class, game-env clamps, defense
-shrink/clamps, ADP consensus-sort decay, lever elasticities (offense +
+shrink/clamps, retired ADP-weight knobs, lever elasticities (offense +
 defense + availability), margin/total sigmas,
 weather thresholds/multipliers, injury Doubtful/Questionable multipliers —
 is declared once as a `ParamSpec` in `services/param_registry.py` (key,

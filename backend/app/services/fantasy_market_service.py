@@ -9,8 +9,8 @@ total toward ADP. The live leaderboard does not call ``apply_adp_anchor``.
 3. Exposes, per player: ``adp``, ``adp_overall_rank``, ``adp_pos_rank``,
    ``trending_adds``, ``value_vs_adp`` (market rank − model rank; positive =
    the market drafts them LATER than our model ranks them, i.e. model sees
-   value). ``sort=consensus`` can order rows by a model+ADP rank score. That
-   sort does not change the point totals.
+   value). ``sort=consensus`` is retired: the season board falls back to the
+   model fantasy order and does not call ``consensus_rank_score``.
 
 All external pulls are best-effort and cached via artifact_cache; a dead source
 degrades to model-only ranks with no error surfaced to the product.
@@ -56,7 +56,12 @@ def adp_weight(weeks_played: int) -> float:
 def consensus_rank_score(
     model_rank: int, adp_overall_rank: int | None, weeks_played: int,
 ) -> float:
-    """Blended rank score (lower = better). No ADP → pure model rank."""
+    """Retired rank blend (lower = better). Not called by the season board.
+
+    A direct call still mixes model rank with ADP so a test can prove the old
+    sort would have reordered rows. ``projection_leaderboard`` does not call
+    this, and ``sort=consensus`` falls back to the model fantasy order.
+    """
     if adp_overall_rank is None:
         return float(model_rank)
     w = adp_weight(weeks_played)
@@ -286,8 +291,8 @@ def attach_market_context(
     """Mutate ranked leaderboard rows in place with fantasy-market fields.
 
     Rows must already carry ``rank`` (model rank within the current view) and
-    ``name``. Adds a ``market`` block + ``consensus_rank_score``; sorting by
-    the blended score is the caller's choice (sort="consensus").
+    ``name``. Adds a display-only ``market`` block. It does not attach a
+    blended rank, and the caller does not reorder by ADP.
     """
     if not rows:
         return
@@ -307,6 +312,3 @@ def attach_market_context(
             ),
             "adp_weight": round(adp_weight(weeks_played), 2),
         }
-        r["consensus_rank_score"] = round(
-            consensus_rank_score(model_rank, adp_rank, weeks_played), 1,
-        )

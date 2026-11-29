@@ -263,11 +263,12 @@ def test_live_paths_ignore_market_inputs(market_world):
     assert "market_anchor" not in game
     assert "quantiles" not in game or "market_anchor" not in game
     assert engine.projection_over_prob(game, _LINE) == pytest.approx(over_a["over_prob"], abs=1e-4)
-    assert nxt_a["model_version"].endswith("+market-blind")
-    assert nxt_a["projection_basis"].endswith("+market-blind")
-    assert weekly_a["model_version"].endswith("+market-blind")
-    assert board_a["model_version"].endswith("+market-blind")
-    assert over_a["model_version"].endswith("+market-blind")
+    label = "player-proj-v2+player-opp-v1+market-blind+team-ctx-v5(mkt)"
+    assert nxt_a["model_version"] == label
+    assert nxt_a["projection_basis"].endswith("+team-ctx-v5(mkt)")
+    assert weekly_a["model_version"] == label
+    assert board_a["model_version"] == label
+    assert over_a["model_version"] == label
     for row in board_a["players"]:
         for fmt in ("fantasy_ppr", "fantasy_half_ppr", "fantasy_standard"):
             assert "adp_anchor" not in (row.get(fmt) or {})
@@ -294,6 +295,47 @@ def test_registry_cannot_turn_anchors_back_on(market_world):
         moved = _projection_numbers(*_run_paths(db, season))
     assert base == moved
     assert all(n == 0 for n in calls.values()), calls
+
+
+def test_consensus_sort_falls_back_to_model_order(market_world):
+    """sort=consensus no longer reorders the season board by ADP."""
+    season, market, _calls = market_world
+    db = _StubDB(_roster())
+    model = asyncio.run(
+        pps.projection_leaderboard(db, season=season, scoring="ppr", sort="fantasy")
+    )
+    model_names = [p["name"] for p in model["players"]]
+    assert len(model_names) >= 2
+
+    def names_for(sort: str) -> list[str]:
+        resp = asyncio.run(
+            pps.projection_leaderboard(db, season=season, scoring="ppr", sort=sort)
+        )
+        assert resp["sort"] == "fantasy"
+        for row in resp["players"]:
+            assert "consensus_rank" not in row
+            assert "consensus_rank_score" not in row
+            assert "market" in row  # ADP and trending stay display-only
+        return [p["name"] for p in resp["players"]]
+
+    market["adp_pos_rank"] = 1
+    assert names_for("consensus") == model_names
+    market["adp_pos_rank"] = 250
+    assert names_for("consensus") == model_names
+    assert names_for("fantasy") == model_names
+
+    # Positive control: the retired blend would reorder these ranks.
+    early = [
+        fm.consensus_rank_score(i, 1 if i == 1 else 250, 0)
+        for i, _name in enumerate(model_names, start=1)
+    ]
+    flipped = [
+        fm.consensus_rank_score(i, 250 if i == 1 else 1, 0)
+        for i, _name in enumerate(model_names, start=1)
+    ]
+    assert sorted(range(len(early)), key=early.__getitem__) != sorted(
+        range(len(flipped)), key=flipped.__getitem__,
+    )
 
 
 def test_projection_functions_have_no_anchor_argument():

@@ -708,8 +708,6 @@ export type LeaderboardPlayer = {
     value_vs_adp: number | null;
     adp_weight: number;
   };
-  consensus_rank_score?: number;
-  consensus_rank?: number;
 };
 
 export type PositionCoverage = {

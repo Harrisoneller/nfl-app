@@ -30,7 +30,11 @@ async def projections_leaderboard(
     scoring: str = Query(default="ppr", description="ppr | half_ppr | standard"),
     sort: str | None = Query(
         default=None,
-        description="Projected stat key to rank by (e.g. passing_yards) or 'fantasy'",
+        description=(
+            "Projected stat key to rank by (e.g. passing_yards) or 'fantasy'. "
+            "The retired value 'consensus' falls back to 'fantasy' and does not "
+            "reorder the board by ADP."
+        ),
     ),
     limit: int = Query(default=100, le=300),
     db: Session = Depends(get_db),

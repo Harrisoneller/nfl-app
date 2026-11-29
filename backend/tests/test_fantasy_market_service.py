@@ -52,12 +52,13 @@ class TestAttachMarketContext:
         assert jj["market"]["adp"] == 4.2
         # Model rank 1 vs market rank 4 → market drafts him later → value +3.
         assert jj["market"]["value_vs_adp"] == 3
-        # 0.45·1 + 0.55·4 = 2.65, rounded to one decimal by the service.
-        assert jj["consensus_rank_score"] == pytest.approx(2.65, abs=0.06)
-        # Unmatched player: nulls, model-rank passthrough.
+        # The rank blend is not attached. sort=consensus no longer reads it.
+        assert "consensus_rank_score" not in jj
+        assert "consensus_rank" not in jj
+        # Unmatched player: null ADP, still no blended rank.
         other = rows[1]
         assert other["market"]["adp"] is None
-        assert other["consensus_rank_score"] == 2.0
+        assert "consensus_rank_score" not in other
 
     def test_name_normalization_matches_suffixes(self):
         rows = [{"rank": 1, "name": "Kenneth Walker III"}]

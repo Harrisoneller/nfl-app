@@ -50,10 +50,11 @@ log = get_logger(__name__)
 _nfl = NflDataPyAdapter()
 
 CACHE_TTL = 60 * 30  # 30 min
-# Live player numbers are market-blind. Lines, odds, props, ADP, and
-# prediction-market prices are not inputs, priors, blend weights, or fit
-# targets. The suffix is a constant, not a registry value or admin setting.
-MARKET_BASIS = "market-blind"
+# Stat math does not read this week's lines, odds, props, or ADP. Team implied
+# points still come from qb-ridge-v5, which carries mkt_d from previous games'
+# closing spreads. The suffix is a constant, not a registry value or admin
+# setting. It stays until a no-market v5 replay replaces that team context.
+MARKET_BASIS = "market-blind+team-ctx-v5(mkt)"
 MODEL_VERSION = f"{engine.MODEL_VERSION}+{opp_model.MODEL_VERSION}+{MARKET_BASIS}"
 
 # Per-position stat kits to project (fantasy points are derived, not modeled).
@@ -793,7 +794,7 @@ async def player_game_predictions(
     # Cache key embeds the admin-override version so a new override is served
     # immediately (stale entries orphan + TTL out).
     cache_key = (
-        f"player_game_preds_v3:{player_id}:{season}"
+        f"player_game_preds_v4:{player_id}:{season}"
         f":{overrides_service.version(db)}"
     )
     if (cached := cache.get(cache_key)) is not None:
@@ -952,7 +953,7 @@ async def player_season_projection(
     season = season or current_or_upcoming_season()
     # Overrides version: input levers (usage shares etc.) reshape this response.
     cache_key = (
-        f"player_season_proj_v3:{player_id}:{season}"
+        f"player_season_proj_v4:{player_id}:{season}"
         f":{overrides_service.version(db)}"
     )
     if (cached := cache.get(cache_key)) is not None:
@@ -1218,7 +1219,8 @@ async def projection_leaderboard(
     """Season stat projections for every roster-active, projection-relevant
     player. Stat-first: `sort` accepts any projected stat key (e.g.
     "passing_yards", "receiving_yards") or "fantasy" for the cross-position
-    composite. Built in bulk and served from cache."""
+    composite. The retired ``sort=consensus`` value falls back to ``fantasy``
+    and does not reorder by ADP. Built in bulk and served from cache."""
     season = season or current_or_upcoming_season()
     scoring = scoring if scoring in engine.SCORING_FORMATS else "ppr"
     cache_key = f"projection_leaderboard_v3:{season}:{overrides_service.version(db)}"
@@ -1228,9 +1230,9 @@ async def projection_leaderboard(
         cache.set(cache_key, board, CACHE_TTL)
     rows = board["rows"]
 
-    # Fantasy totals below are the model's. ADP is fetched only so the
-    # response can show it (and the optional consensus sort can order rows).
-    # It does not scale means, quantiles, or per-game points.
+    # Fantasy totals and board order are the model's. ADP is fetched only so
+    # the response can show it. It does not scale means or reorder rows.
+    # sort=consensus is retired and falls through to the fantasy sort below.
     from . import fantasy_market_service  # late import: no cycle back into us
 
     weeks_played = 0
@@ -1261,9 +1263,9 @@ async def projection_leaderboard(
 
     fantasy_key = f"fantasy_{scoring}"
     sort_key = (sort or "fantasy").strip().lower()
-    # "consensus" = fantasy-composite model rank blended with market ADP rank.
-    sort_by_consensus = sort_key == "consensus"
-    if sort_by_consensus:
+    # Retired. sort=consensus used to blend model rank with ADP rank. It now
+    # falls through to the fantasy composite, the same as any unknown key.
+    if sort_key == "consensus":
         sort_key = "fantasy"
     if sort_key != "fantasy" and sort_key in _ALL_STATS:
         def _sorter(r: dict[str, Any]) -> float:
@@ -1290,21 +1292,16 @@ async def projection_leaderboard(
     ]
 
     # Fantasy-market context (ADP + Sleeper trending) is display, attached
-    # after the points are final. sort="consensus" can reorder rows; it does
-    # not change the projected totals. Best-effort — dead sources leave
-    # market fields null.
+    # after the points and the order are final. Best-effort — dead sources
+    # leave market fields null.
     fantasy_market_service.attach_market_context(
         out_rows, adp_map, weeks_played=weeks_played,
     )
-    if sort_by_consensus:
-        out_rows.sort(key=lambda r: r.get("consensus_rank_score", r["rank"]))
-        for i, r in enumerate(out_rows):
-            r["consensus_rank"] = i + 1
 
     return {
         "season": season,
         "scoring": scoring,
-        "sort": "consensus" if sort_by_consensus else sort_key,
+        "sort": sort_key,
         "position": position.upper() if position else None,
         "model_version": MODEL_VERSION,
         "count": len(out_rows),

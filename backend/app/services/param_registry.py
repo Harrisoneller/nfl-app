@@ -129,7 +129,7 @@ CATEGORIES: dict[str, dict[str, str]] = {
     },
     "fantasy_market": {
         "label": "Fantasy Market (ADP)",
-        "description": "ADP and Sleeper trending are shown next to fantasy projections. They do not change projected points. These weights affect only the optional consensus sort order and the displayed weight.",
+        "description": "ADP and Sleeper trending are shown next to fantasy projections. They do not change projected points or board order. adp.weight_* is retained and no longer reorders the season board.",
     },
     "input_levers": {
         "label": "Input-Lever Mechanics",
@@ -371,15 +371,15 @@ _SPECS: tuple[ParamSpec, ...] = (
           "Most a weak defense can inflate a stat family.",
           1.25, 1.0, 1.6, "defense_adjust", affects=_PLAYER),
     # ---- Fantasy market ------------------------------------------------------
-    _spec("adp.weight_preseason", "ADP weight (preseason)",
-          "Share of the optional consensus sort that follows ADP before any games. Does not change projected points.",
-          0.55, 0.0, 1.0, "fantasy_market", affects=("consensus sort",)),
-    _spec("adp.weight_decay_per_week", "ADP decay per week",
-          "How fast the optional consensus sort stops following ADP. Does not change projected points.",
-          0.045, 0.0, 0.2, "fantasy_market", step=0.005, affects=("consensus sort",)),
-    _spec("adp.weight_floor", "ADP weight floor",
-          "Minimum ADP share of the optional consensus sort. Does not change projected points.",
-          0.15, 0.0, 0.5, "fantasy_market", affects=("consensus sort",)),
+    _spec("adp.weight_preseason", "ADP weight (preseason, retired)",
+          "Retired. sort=consensus falls back to the model fantasy order. Changing this does not reorder the board or change projected points.",
+          0.55, 0.0, 1.0, "fantasy_market", affects=()),
+    _spec("adp.weight_decay_per_week", "ADP decay per week (retired)",
+          "Retired. The season board does not read this. Changing it does not reorder players.",
+          0.045, 0.0, 0.2, "fantasy_market", step=0.005, affects=()),
+    _spec("adp.weight_floor", "ADP weight floor (retired)",
+          "Retired. The season board does not read this. Changing it does not reorder players.",
+          0.15, 0.0, 0.5, "fantasy_market", affects=()),
     # ---- Input-lever mechanics ----------------------------------------------
     _spec("levers.pace_elasticity", "Pace → scoring elasticity",
           "Scoring response to a pace lever change (1.0 = proportional).",
