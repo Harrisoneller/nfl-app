@@ -32,12 +32,27 @@ current only.
 from __future__ import annotations
 
 import math
+from collections import defaultdict
+from datetime import UTC, datetime
+from statistics import median
 from typing import Any
 
 # |gap| below this is Even. At this value the label becomes Edge.
 EDGE_EVEN_BELOW = 12.0
 # |gap| at or above this is Big edge. Between the two constants is Edge.
 EDGE_BIG_AT = 25.0
+
+# Full-game NFL numbers only. A live total (the DAL/PHI 74.5, in a game that
+# finished 77) or an alt/team/half total falls outside this and is not shown.
+FULL_GAME_TOTAL_MIN = 30.0
+FULL_GAME_TOTAL_MAX = 65.0
+FULL_GAME_SPREAD_ABS_MAX = 25.0
+# Movement past this is hidden. Each endpoint stays when it is inside the bounds.
+TOTAL_MOVEMENT_ABS_MAX = 10.0
+SPREAD_MOVEMENT_ABS_MAX = 7.0
+# Odds-snapshot rows are full-game when the writer stored no market key.
+# Anything else (alternate, team total, half, quarter, player prop) is ignored.
+FULL_GAME_MARKET_KEYS = frozenset({"h2h", "spreads", "totals"})
 # An Edge or Big edge on an EPA lane also needs this much EPA/play between units.
 EPA_EDGE_MIN = 0.05
 # Fewer played games than this and a Big edge is capped at Edge.
@@ -886,6 +901,116 @@ def build_sample(payload: dict[str, Any]) -> dict[str, Any]:
     }
 
 
+def _line_number(v: float | None) -> float | None:
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return None
+    number = float(v)
+    if not math.isfinite(number):
+        return None
+    return round(number, 2)
+
+
+def _bounded_spread(v: float | None) -> float | None:
+    number = _line_number(v)
+    if number is None or abs(number) > FULL_GAME_SPREAD_ABS_MAX:
+        return None
+    return number
+
+
+def _bounded_total(v: float | None) -> float | None:
+    number = _line_number(v)
+    if number is None or number < FULL_GAME_TOTAL_MIN or number > FULL_GAME_TOTAL_MAX:
+        return None
+    return number
+
+
+def _as_utc(value: Any) -> datetime | None:
+    if not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None:
+        return value.replace(tzinfo=UTC)
+    return value.astimezone(UTC)
+
+
+def is_full_game_snapshot(row: Any) -> bool:
+    """True when this row is a full-game spread/total, not an alt or a prop.
+
+    Rows written by the odds snapshot capture have no market key: that path
+    only copies the ``spreads`` and ``totals`` markets. A key that names
+    another market drops the row.
+    """
+    raw = getattr(row, "raw", None)
+    if not isinstance(raw, dict):
+        return True
+    market = raw.get("market") or raw.get("market_key")
+    if market is None or market == "":
+        return True
+    return str(market) in FULL_GAME_MARKET_KEYS
+
+
+def capture_is_pregame(row: Any, kickoff: datetime | None) -> bool:
+    """True when the capture is at or before this event's kickoff.
+
+    The snapshot's own commence time is the cutoff. A later capture is the
+    in-play line (the total follows the score). Kickoff is only the fallback
+    when commence time was not stored.
+    """
+    captured = _as_utc(getattr(row, "captured_at", None))
+    if captured is None:
+        return False
+    commence = _as_utc(getattr(row, "commence_time", None))
+    if commence is not None:
+        return captured <= commence
+    kick = _as_utc(kickoff)
+    if kick is None:
+        return False
+    return captured <= kick
+
+
+def _median_attr(group: list[Any], attr: str) -> float | None:
+    vals = []
+    for row in group:
+        number = _line_number(getattr(row, attr, None))
+        if number is not None:
+            vals.append(number)
+    if not vals:
+        return None
+    return float(median(vals))
+
+
+def consensus_line_history(rows: list[Any]) -> dict[str, Any]:
+    """Opener and current as the median across books at the first and last capture.
+
+    ``rows`` must already be one event's pre-game full-game lines. Median, not
+    a blend across captures. An empty list leaves every field unset.
+    """
+    groups: dict[Any, list[Any]] = defaultdict(list)
+    for row in rows:
+        if not is_full_game_snapshot(row):
+            continue
+        if getattr(row, "home_spread", None) is None and getattr(row, "total", None) is None:
+            continue
+        captured = getattr(row, "captured_at", None)
+        if captured is None:
+            continue
+        groups[captured].append(row)
+    if not groups:
+        return {}
+    times = sorted(groups, key=lambda t: _as_utc(t) or datetime.min.replace(tzinfo=UTC))
+
+    def _iso(value: Any) -> str:
+        return value.isoformat() if hasattr(value, "isoformat") else str(value)
+
+    return {
+        "open_spread": _median_attr(groups[times[0]], "home_spread"),
+        "open_total": _median_attr(groups[times[0]], "total"),
+        "open_at": _iso(times[0]),
+        "current_spread": _median_attr(groups[times[-1]], "home_spread"),
+        "current_total": _median_attr(groups[times[-1]], "total"),
+        "current_at": _iso(times[-1]),
+    }
+
+
 def assemble_market_lines(
     *,
     current_spread: float | None = None,
@@ -895,24 +1020,27 @@ def assemble_market_lines(
     open_at: str | None = None,
     current_at: str | None = None,
 ) -> dict[str, Any]:
-    """Opener versus current spread and total. Movement is the line, not a model gap."""
+    """Opener versus current spread and total. Movement is the line, not a model gap.
 
-    def _num(v: float | None) -> float | None:
-        if isinstance(v, bool) or not isinstance(v, (int, float)):
-            return None
-        if math.isnan(float(v)):
-            return None
-        return round(float(v), 2)
-
-    cur_s, open_s = _num(current_spread), _num(open_spread)
-    cur_t, open_t = _num(current_total), _num(open_total)
+    A number outside the full-game bounds is dropped, so it is not shown as
+    the current line. Movement wider than the bound is hidden and the sane
+    endpoints stay.
+    """
+    cur_s, open_s = _bounded_spread(current_spread), _bounded_spread(open_spread)
+    cur_t, open_t = _bounded_total(current_total), _bounded_total(open_total)
+    spread_movement = None if cur_s is None or open_s is None else round(cur_s - open_s, 2)
+    total_movement = None if cur_t is None or open_t is None else round(cur_t - open_t, 2)
+    if spread_movement is not None and abs(spread_movement) > SPREAD_MOVEMENT_ABS_MAX:
+        spread_movement = None
+    if total_movement is not None and abs(total_movement) > TOTAL_MOVEMENT_ABS_MAX:
+        total_movement = None
     return {
         "current_spread": cur_s,
         "current_total": cur_t,
         "open_spread": open_s,
         "open_total": open_t,
-        "spread_movement": None if cur_s is None or open_s is None else round(cur_s - open_s, 2),
-        "total_movement": None if cur_t is None or open_t is None else round(cur_t - open_t, 2),
+        "spread_movement": spread_movement,
+        "total_movement": total_movement,
         "open_at": open_at,
         "as_of": current_at,
     }
@@ -968,7 +1096,19 @@ def present_h2h(payload: Any) -> Any:
         out["projection"] = build_projection(out.get("predicted_matchup"))
     if "sample" not in out:
         out["sample"] = build_sample(out)
-    if "market_lines" not in out:
+    if isinstance(out.get("market_lines"), dict):
+        # Cached payloads already stored the line. Run the bounds again so a
+        # live total saved before this filter does not keep rendering.
+        cached = out["market_lines"]
+        out["market_lines"] = assemble_market_lines(
+            current_spread=cached.get("current_spread"),
+            current_total=cached.get("current_total"),
+            open_spread=cached.get("open_spread"),
+            open_total=cached.get("open_total"),
+            open_at=cached.get("open_at") if isinstance(cached.get("open_at"), str) else None,
+            current_at=cached.get("as_of") if isinstance(cached.get("as_of"), str) else None,
+        )
+    else:
         market = out.get("market_context") if isinstance(out.get("market_context"), dict) else {}
         posted = market.get("market") if isinstance(market, dict) else None
         posted = posted if isinstance(posted, dict) else {}
