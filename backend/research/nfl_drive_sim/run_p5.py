@@ -33,7 +33,7 @@ from .priors import with_priors
 from .run_p2 import _attach_opponent_defense, _card
 from .run_p3 import assign_quarterbacks, load_game_set
 from .simulate import simulate_game
-from .skill_roster import index_skill, skill_roster
+from .skill_roster import index_skill, load_pinned_depth_charts, skill_roster
 from .teams import canon
 from .v5_replay import sim_seed
 
@@ -297,6 +297,12 @@ def _roster(charts, state: dict, season: int, week: int, team: str, game_type: s
     if not rows:
         return pd.DataFrame()
     return pd.DataFrame(rows)
+
+
+def p6_roster(state, season, week, team, game_type, cutoff, fallback_qb, kickoff=None) -> pd.DataFrame:
+    """Skill roster for P6. Charts come only from the pinned directory."""
+    charts = load_pinned_depth_charts()
+    return _roster(charts, state, season, week, team, game_type, cutoff, fallback_qb, kickoff)
 
 
 def _week_cutoffs(schedule: pd.DataFrame) -> dict[tuple[int, int], pd.Timestamp]:

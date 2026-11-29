@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import shutil
 from pathlib import Path
 
 import numpy as np
@@ -13,8 +14,20 @@ import app.services.player_opportunity_model as opp
 from research.nfl_drive_sim.opp_replay import before_week, coefficients_for_season, sim_side
 from research.nfl_drive_sim.player_layer import allocate_team
 from research.nfl_drive_sim.run_p5 import _lookup, _roster
-from research.nfl_drive_sim.run_p6 import PER_PLAYER_NAME, REPORT_NAME, publish, replay_one
-from research.nfl_drive_sim.skill_roster import index_skill, skill_roster
+from research.nfl_drive_sim.run_p6 import (
+    PER_PLAYER_NAME,
+    REPORT_NAME,
+    depth_charts,
+    publish,
+    replay_one,
+    roster,
+)
+from research.nfl_drive_sim.skill_roster import (
+    PinnedChartError,
+    index_skill,
+    load_pinned_depth_charts,
+    skill_roster,
+)
 
 
 def _history() -> tuple[pd.DataFrame, pd.DataFrame]:
@@ -198,6 +211,54 @@ def test_p6_roster_keeps_only_prekickoff_rows_of_the_pinned_2026_chart():
     first = part.groupby(part["gsis_id"].astype(str))["dt"].min()
     late = set(first[first >= kick].index)
     assert chosen.isdisjoint(late)
+
+
+def test_p6_path_reads_the_pinned_charts_and_not_the_cache(monkeypatch):
+    import urllib.request
+
+    from research.nfl_drive_sim import p3_features
+
+    hits = []
+
+    def cached(*_args, **_kwargs):
+        hits.append("cache")
+        raise AssertionError("P6 read .cache depth charts")
+
+    def urlopen(*_args, **_kwargs):
+        hits.append("net")
+        raise AssertionError("P6 downloaded a chart")
+
+    monkeypatch.setattr(p3_features, "_depth_charts", cached)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    cache = Path(__file__).resolve().parents[2] / "research" / "nfl_drive_sim" / ".cache"
+    mode = cache.stat().st_mode if cache.exists() else None
+    if mode is not None:
+        cache.chmod(0)
+    try:
+        frame = depth_charts()
+        assert len(frame) > 0
+        kick = pd.Timestamp("2018-09-09 17:00", tz="UTC")
+        listed = roster({}, 2018, 1, "BUF", "REG", kick, None, kick)
+        assert len(listed) > 0
+    finally:
+        if mode is not None:
+            cache.chmod(mode)
+    assert hits == []
+
+
+def test_a_tampered_pinned_chart_fails_the_hash_check(tmp_path):
+    source = (
+        Path(__file__).resolve().parents[2]
+        / "research" / "nfl_drive_sim" / "outputs" / "p6" / "inputs" / "depth_charts"
+    )
+    dest = tmp_path / "depth_charts"
+    shutil.copytree(source, dest)
+    target = dest / "2015.parquet"
+    raw = bytearray(target.read_bytes())
+    raw[-1] ^= 0xFF
+    target.write_bytes(raw)
+    with pytest.raises(PinnedChartError, match="2015.parquet"):
+        load_pinned_depth_charts(dest)
 
 
 def test_run_p5_roster_uses_the_prekickoff_skill_rule():

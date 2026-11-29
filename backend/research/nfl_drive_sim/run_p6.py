@@ -12,12 +12,24 @@ from pathlib import Path
 import pandas as pd
 
 from .opp_replay import replay_one as _replay_one
+from .run_p5 import p6_roster
+from .skill_roster import load_pinned_depth_charts
 
 ROOT = Path(__file__).resolve().parent
 PREREG = ROOT / "P6_PREREG.md"
 P3_MANIFEST = ROOT / "outputs" / "p3" / "manifest.sha256"
 PER_PLAYER_NAME = "per_player.csv"
 REPORT_NAME = "report.md"
+
+
+def depth_charts() -> pd.DataFrame:
+    """Pinned P6 depth charts. This does not read ``.cache`` or the network."""
+    return load_pinned_depth_charts()
+
+
+def roster(state, season, week, team, game_type, cutoff, fallback_qb=None, kickoff=None) -> pd.DataFrame:
+    """P6 skill roster from the pinned charts only."""
+    return p6_roster(state, season, week, team, game_type, cutoff, fallback_qb, kickoff)
 
 
 def replay_one(

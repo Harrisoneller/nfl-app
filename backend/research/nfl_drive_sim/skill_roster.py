@@ -9,7 +9,9 @@ The in-game passer is not an input.
 
 from __future__ import annotations
 
+import hashlib
 from datetime import datetime, timedelta
+from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -19,6 +21,12 @@ from .teams import canon
 
 SKILL = ("QB", "RB", "WR", "TE")
 ASOF_LEAD = QB_ASOF_LEAD
+PINNED_DEPTH_DIR = Path(__file__).resolve().parent / "outputs" / "p6" / "inputs" / "depth_charts"
+PINNED_DIRECTORY_SHA256 = "abc6177dfc016689d59a6374dbe068f8347bde30634296cff46ae6e6a524835a"
+
+
+class PinnedChartError(RuntimeError):
+    """The P6 depth charts are missing or do not match the pin."""
 
 
 def _aware(value: object) -> pd.Timestamp | None:
@@ -111,6 +119,47 @@ def skill_roster(
     if stamp >= kick:
         return [], None
     return list(players), stamp.to_pydatetime()
+
+
+def _sha256(path: Path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def load_pinned_depth_charts(directory: Path | None = None) -> pd.DataFrame:
+    """P6 charts from the pinned directory only. No cache and no download.
+
+    ``SHA256SUMS`` is checked file by file. Its own SHA-256 must equal the
+    pinned directory hash. A missing file or a mismatched byte raises.
+    """
+    root = PINNED_DEPTH_DIR if directory is None else Path(directory)
+    if ".cache" in root.resolve().parts:
+        raise PinnedChartError("P6 depth charts are not read from .cache")
+    listing_path = root / "SHA256SUMS"
+    if not listing_path.is_file():
+        raise PinnedChartError("SHA256SUMS is missing")
+    listing = listing_path.read_bytes()
+    if hashlib.sha256(listing).hexdigest() != PINNED_DIRECTORY_SHA256:
+        raise PinnedChartError("depth chart directory hash mismatch")
+    frames = []
+    lines = [line for line in listing.decode().splitlines() if line.strip()]
+    if not lines:
+        raise PinnedChartError("SHA256SUMS is empty")
+    for line in lines:
+        digest, name = line.split("  ", 1)
+        path = (root / name).resolve()
+        if path.parent != root.resolve():
+            raise PinnedChartError(f"refusing {name}")
+        if not path.is_file():
+            raise PinnedChartError(f"missing {name}")
+        got = _sha256(path)
+        if got != digest:
+            raise PinnedChartError(f"{name} hash {got} != {digest}")
+        frames.append(pd.read_parquet(path))
+    return pd.concat(frames, ignore_index=True)
 
 
 def coverage_by_season(games: pd.DataFrame, charts: pd.DataFrame, seasons: set[int]) -> dict[int, dict]:
