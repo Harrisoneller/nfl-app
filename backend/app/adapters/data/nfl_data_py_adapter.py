@@ -27,6 +27,7 @@ import asyncio
 import functools
 import time
 from collections import defaultdict
+from pathlib import Path
 from typing import Any
 
 import pandas as pd
@@ -231,6 +232,70 @@ def _filter_schedule_season(df: pd.DataFrame, season: int) -> pd.DataFrame:
     return df.loc[seasons == int(season)].reset_index(drop=True).copy()
 
 
+# Last good release frame. ``load_schedules`` drops a stale hit when its TTL
+# expires and the refetch fails; this keeps that frame for schedules_df.
+# The file sits next to nfl_data_py's own cache so a restarted worker can
+# still serve it. ``schedules_all_df`` does not read this copy.
+_last_good_schedules: pd.DataFrame | None = None
+_last_schedule_source_id: int | None = None
+
+
+def _schedule_cache_path() -> Path:
+    return Path.home() / ".nfl_data_py_cache" / "schedules_release.csv"
+
+
+def _usable_schedule_frame(df: pd.DataFrame | None) -> bool:
+    return df is not None and len(df) > 0 and "season" in df.columns
+
+
+def _remember_schedule_frame(df: pd.DataFrame) -> None:
+    """Store a release frame that loaded. Same object is not written twice."""
+    global _last_good_schedules, _last_schedule_source_id
+    if id(df) == _last_schedule_source_id:
+        return
+    _last_schedule_source_id = id(df)
+    snapshot = df.copy()
+    _last_good_schedules = snapshot
+    _write_schedule_cache(snapshot)
+
+
+def _write_schedule_cache(df: pd.DataFrame) -> None:
+    path = _schedule_cache_path()
+    tmp = path.with_suffix(".csv.tmp")
+    try:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        df.to_csv(tmp, index=False)
+        tmp.replace(path)
+    except Exception as e:  # noqa: BLE001 — cache IO must not fail the read
+        log.warning("schedules_cache_write_failed", fn="schedules", error=str(e)[:160])
+
+
+def _read_schedule_cache() -> pd.DataFrame | None:
+    path = _schedule_cache_path()
+    try:
+        if not path.is_file():
+            return None
+        df = pd.read_csv(path)
+    except Exception as e:  # noqa: BLE001
+        log.warning("schedules_cache_read_failed", fn="schedules", error=str(e)[:160])
+        return None
+    if not _usable_schedule_frame(df):
+        return None
+    return df
+
+
+def _cached_schedule_frame() -> pd.DataFrame | None:
+    global _last_good_schedules, _last_schedule_source_id
+    if _usable_schedule_frame(_last_good_schedules):
+        return _last_good_schedules
+    loaded = _read_schedule_cache()
+    if loaded is None:
+        return None
+    _last_good_schedules = loaded
+    _last_schedule_source_id = id(loaded)
+    return loaded
+
+
 async def _run_direct(fn, *args, timeout: float = 90.0, fn_name: str = "", **kwargs):
     """Thread + timeout + circuit breaker for direct nflverse reads.
 
@@ -298,18 +363,36 @@ class NflDataPyAdapter:
         return await _run_sync_safe(nfl.import_seasonal_rosters, [season], fn_name="rosters")
 
     async def schedules_df(self, season: int):
-        """One season of the nflverse schedule.
+        """One season of the nflverse release schedule.
 
-        ``nfl_data_py.import_schedules`` still downloads
-        ``http://www.habitatring.com/games.csv``. That URL 404s, so the call
-        returns nothing and every meeting looks unscheduled. The release file
-        (``schedules/games.csv``) is the table the week slate was synced from.
-        Habitatring is only a fallback when that file cannot be read.
+        ``nfl_data_py.import_schedules`` downloads
+        ``http://www.habitatring.com/games.csv`` (HTTP 500, earlier 404) and
+        is not called. A failed release read serves the last good frame, in
+        memory or on disk, and logs a warning. With no cached frame, this
+        returns an empty frame and logs a warning.
         """
         full = await _run_direct(_release_schedule, fn_name="schedules_release")
-        if full is not None and len(full) and "season" in full.columns:
+        if _usable_schedule_frame(full):
+            _remember_schedule_frame(full)
             return _filter_schedule_season(full, season)
-        return await _run_sync_safe(nfl.import_schedules, [season], fn_name="schedules")
+        cached = _cached_schedule_frame()
+        if _usable_schedule_frame(cached):
+            filtered = _filter_schedule_season(cached, season)
+            log.warning(
+                "schedules_release_cached",
+                fn="schedules",
+                season=int(season),
+                rows=len(filtered),
+                error="release fetch failed; serving cached schedule",
+            )
+            return filtered
+        log.warning(
+            "schedules_release_empty",
+            fn="schedules",
+            season=int(season),
+            error="release fetch failed; no cached schedule",
+        )
+        return pd.DataFrame()
 
     async def ids_df(self):
         """Cross-provider id crosswalk (gsis_id ↔ sleeper_id ↔ espn_id …).

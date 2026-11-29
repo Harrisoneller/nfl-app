@@ -82,7 +82,7 @@ async def _build_features_for_season(db: Session, season: int) -> pd.DataFrame |
     """
     pbp = await _nfl.pbp_df(season)
     sched = await _nfl.schedules_df(season)
-    if pbp is None or sched is None:
+    if pbp is None or sched is None or len(sched) == 0:
         return None
 
     pbp = pbp.copy()

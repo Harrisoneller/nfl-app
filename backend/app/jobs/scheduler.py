@@ -238,7 +238,10 @@ async def _daily_derive_pipeline(db: Session) -> dict[str, str]:
     parts.append(f"predictions={pred.get('season', 'ok')}")
     h2h = await _warmup_h2h(db)
     parts.append(f"h2h_pairs={h2h}")
-    return {"status": "ok", "message": "; ".join(parts)}
+    message = "; ".join(parts)
+    # schedules=N is games loaded for every season in this run (total).
+    log.info("derive_pipeline_complete", schedules=n_sched, message=message)
+    return {"status": "ok", "message": message}
 
 
 # --------------------------------------------------------------------------- #
@@ -337,8 +340,13 @@ def start_scheduler() -> None:
     if boot != "none":
         sched.add_job(_job_seed_teams, "date", run_date=_soon(1), id="boot_teams")
         sched.add_job(_job_sync_players, "date", run_date=_soon(3), id="boot_players")
+        # Default misfire grace is 1s. This boot job is ~2s late and was skipped.
         sched.add_job(
-            _job_sync_schedules_current, "date", run_date=_soon(6), id="boot_schedules_current",
+            _job_sync_schedules_current,
+            "date",
+            run_date=_soon(6),
+            id="boot_schedules_current",
+            misfire_grace_time=30,
         )
 
     if boot == "full":
