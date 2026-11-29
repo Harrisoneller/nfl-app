@@ -898,13 +898,33 @@ async def predict_week(db: Session, season: int, week: int | None = None) -> dic
     return await _predict_week_uncached(db, season, week)
 
 
+def _stamp_computed_at(body: dict[str, Any]) -> dict[str, Any]:
+    """Record when this slate was computed, as a UTC ISO timestamp.
+
+    The week-artifact cache key is unchanged on purpose. A row stored before
+    this field existed is served as-is until its TTL elapses and the next
+    request recomputes it.
+    """
+    computed_at = datetime.now(UTC).replace(microsecond=0).isoformat()
+    body["computed_at"] = computed_at
+    games = body.get("games")
+    if isinstance(games, list):
+        for game in games:
+            if not isinstance(game, dict):
+                continue
+            pred = game.get("prediction")
+            if isinstance(pred, dict):
+                pred["computed_at"] = computed_at
+    return body
+
+
 async def _predict_week_uncached(
     db: Session, season: int, week: int | None = None,
 ) -> dict[str, Any]:
     """Predictions for every game in the given week (uncached)."""
     sched = await _season_schedule(season, db=db)
     if sched is None:
-        return {"season": season, "week": None, "games": []}
+        return _stamp_computed_at({"season": season, "week": None, "games": []})
 
     if week is None:
         # Same rule as /predictions/week-slate. A fully final season has no
@@ -912,7 +932,7 @@ async def _predict_week_uncached(
         now = _as_utc_ts(None)
         week = _next_unplayed_reg_week(sched, now=now)
         if week is None or not _reg_week_is_open(sched, week, now=now):
-            return {"season": season, "week": None, "games": []}
+            return _stamp_computed_at({"season": season, "week": None, "games": []})
 
     ratings = elo_service.current_ratings(db, season=season) or elo_service.current_ratings(db)
     # Pull team scoring tendencies once for the season; fall back to previous if empty.
@@ -1041,7 +1061,7 @@ async def _predict_week_uncached(
     from . import overrides_service
 
     overrides_service.apply_week_game_overrides(db, season, week, out)
-    return {"season": season, "week": week, "games": out}
+    return _stamp_computed_at({"season": season, "week": week, "games": out})
 
 
 def _reg_weeks_from_db(db: Session, season: int) -> list[dict[str, int]]:
@@ -1260,6 +1280,7 @@ async def week_slate(
         "week": payload.get("week") if payload.get("week") is not None else resolved,
         "n_games": len(games),
         "model_version": _slate_model_version(games),
+        "computed_at": payload.get("computed_at"),
         "weeks": weeks,
         "partial": bool(payload.get("partial")),
         "games": games,

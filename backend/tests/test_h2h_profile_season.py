@@ -135,7 +135,11 @@ def _patch(
             "home_win_prob": 0.55,
             "away_win_prob": 0.45,
             "predicted_spread": -3.0,
+            "model_version": "epa-elo-ctx-v4",
         }
+
+    async def _week(*_args, **_kwargs):
+        return {"season": 2026, "week": 12, "games": []}
 
     monkeypatch.setattr(h2h_service, "latest_completed_season", lambda: 2025)
     monkeypatch.setattr(h2h_service, "_profile_clock", lambda: now)
@@ -150,6 +154,7 @@ def _patch(
     monkeypatch.setattr(h2h_service.elo_service, "rating_history", lambda _db, _team: [])
     monkeypatch.setattr(h2h_service.betting_service, "matchup_market_context", _market)
     monkeypatch.setattr(h2h_service.predictions_service, "predict_game", _predict)
+    monkeypatch.setattr(h2h_service.predictions_service, "predict_week", _week)
     monkeypatch.setattr(h2h_service, "_historical_h2h", _history)
     monkeypatch.setattr(h2h_service, "_posted_line_history", lambda *_a, **_k: {})
     monkeypatch.setattr(h2h_service, "_final_games_count", lambda _db, _season: 48)
@@ -203,9 +208,8 @@ async def test_week12_profile_and_record_use_the_current_season(monkeypatch):
     assert {season for _team, season in seen["record"]} == {2026}
     assert payload["record"]["a"]["wins"] != 17
     key = await _cache_key(monkeypatch)
-    assert key.endswith(":lines3:sched:cs1")
+    assert key.endswith(":lines3:sched:cs1:hl1")
     assert "aggrev2026" in key
-    assert ":sched:hl1" not in key
     _assert_no_cover(payload)
 
 
@@ -227,7 +231,7 @@ async def test_before_week4_profile_falls_back_to_the_prior_season(monkeypatch):
     assert set(seen["profile"]) == {2025}
     assert {season for _team, season in seen["record"]} == {2025}
     key = await _cache_key(monkeypatch)
-    assert key.endswith(":cs1")
+    assert key.endswith(":cs1:hl1")
     assert "aggrev2025" in key
     _assert_no_cover(payload)
 
@@ -250,7 +254,7 @@ async def test_missing_current_aggregates_fall_back_with_the_prior_label(monkeyp
     assert payload["profile"]["b"]["record"]["wins"] == 13
     assert 2026 not in seen["profile"]
     key = await _cache_key(monkeypatch)
-    assert key.endswith(":cs1")
+    assert key.endswith(":cs1:hl1")
     assert "aggrev2025" in key
     _assert_no_cover(payload)
     assert seen["legacy"] == []

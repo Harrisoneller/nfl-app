@@ -829,6 +829,26 @@ def margin_histogram(distribution: dict | None, bins: int = HISTOGRAM_BINS) -> d
     return empty
 
 
+def _qb_names(pred: dict) -> dict[str, Any] | None:
+    """Starting quarterbacks from the v5 inputs, when the slate named them."""
+    inputs = pred.get("inputs")
+    if not isinstance(inputs, dict):
+        return None
+    v5 = inputs.get("v5")
+    if not isinstance(v5, dict):
+        return None
+    qb = v5.get("qb")
+    if not isinstance(qb, dict):
+        return None
+    home = qb.get("home_qb_name")
+    away = qb.get("away_qb_name")
+    home = home.strip() if isinstance(home, str) and home.strip() else None
+    away = away.strip() if isinstance(away, str) and away.strip() else None
+    if home is None and away is None:
+        return None
+    return {"home_qb_name": home, "away_qb_name": away}
+
+
 def build_projection(predicted: dict | None) -> dict[str, Any] | None:
     """Score, win probability, and the existing margin distribution. No market."""
     if not isinstance(predicted, dict):
@@ -855,6 +875,11 @@ def build_projection(predicted: dict | None) -> dict[str, Any] | None:
         "game_script": pred.get("game_script"),
         "expected_margin": dist.get("expected_margin"),
         "histogram": margin_histogram(dist),
+        "model_version": pred.get("model_version"),
+        "prediction_basis": pred.get("prediction_basis"),
+        "projection_source": pred.get("projection_source") or predicted.get("projection_source"),
+        "computed_at": pred.get("computed_at") or predicted.get("computed_at"),
+        "qb": _qb_names(pred),
     }
 
 
@@ -1095,7 +1120,10 @@ def _strip(obj: Any) -> Any:
                 row for row in metrics
                 if not (
                     isinstance(row, dict)
-                    and "market" in str(row.get("key") or "")
+                    and (
+                        "market" in str(row.get("key") or "")
+                        or row.get("key") == "injury_adjusted_spread_proxy"
+                    )
                 )
             ]
         return out

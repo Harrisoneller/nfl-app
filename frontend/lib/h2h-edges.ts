@@ -724,6 +724,60 @@ export type H2HView = {
   profile_season_label: string | null;
 };
 
+export type ProjectionQb = {
+  home_qb_name: string | null;
+  away_qb_name: string | null;
+};
+
+function projectionQb(pred: {
+  inputs?: {
+    v5?: {
+      qb?: {
+        home_qb_name?: string | null;
+        away_qb_name?: string | null;
+      } | null;
+    } | null;
+  } | null;
+} | null | undefined): ProjectionQb | null {
+  const qb = pred?.inputs?.v5?.qb;
+  if (!qb) return null;
+  const home = qb.home_qb_name?.trim() || null;
+  const away = qb.away_qb_name?.trim() || null;
+  if (!home && !away) return null;
+  return { home_qb_name: home, away_qb_name: away };
+}
+
+export function projectionSourceLabel(
+  proj: {
+    hypothetical?: boolean;
+    projection_source?: string | null;
+    model_version?: string | null;
+  },
+  asOf: string | null,
+): string {
+  if (proj.hypothetical || proj.projection_source === "hypothetical_v4") {
+    return "Neutral-site estimate (v4)";
+  }
+  if (proj.projection_source === "legacy_fallback") {
+    return "Fallback model";
+  }
+  const model = proj.model_version || "Model";
+  return asOf ? `${model} · as of ${asOf}` : model;
+}
+
+export function projectionStarterLabel(proj: {
+  home_team?: string | null;
+  away_team?: string | null;
+  qb?: { home_qb_name?: string | null; away_qb_name?: string | null } | null;
+}): string | null {
+  const qb = proj.qb;
+  if (!qb) return null;
+  const parts: string[] = [];
+  if (qb.away_qb_name) parts.push([proj.away_team, qb.away_qb_name].filter(Boolean).join(" "));
+  if (qb.home_qb_name) parts.push([proj.home_team, qb.home_qb_name].filter(Boolean).join(" "));
+  return parts.length ? parts.join(" · ") : null;
+}
+
 export function buildProjection(predicted: {
   home_team?: string;
   away_team?: string;
@@ -738,12 +792,18 @@ export function buildProjection(predicted: {
   played?: boolean;
   home_score?: number | null;
   away_score?: number | null;
+  projection_source?: string | null;
+  computed_at?: string | null;
   prediction?: {
     predicted_home_score?: number;
     predicted_away_score?: number;
     home_win_prob?: number;
     away_win_prob?: number;
     game_script?: string | null;
+    model_version?: string | null;
+    prediction_basis?: string | null;
+    projection_source?: string | null;
+    computed_at?: string | null;
     distribution?: {
       expected_margin?: number;
       margin_sd?: number;
@@ -751,6 +811,14 @@ export function buildProjection(predicted: {
       home_score_range_80?: number[];
       away_score_range_80?: number[];
     };
+    inputs?: {
+      v5?: {
+        qb?: {
+          home_qb_name?: string | null;
+          away_qb_name?: string | null;
+        } | null;
+      } | null;
+    } | null;
   };
 } | null | undefined) {
   if (!predicted) return null;
@@ -776,8 +844,27 @@ export function buildProjection(predicted: {
     game_script: pred.game_script ?? null,
     expected_margin: dist.expected_margin ?? null,
     histogram: marginHistogram(dist),
+    model_version: pred.model_version ?? null,
+    prediction_basis: pred.prediction_basis ?? null,
+    projection_source: pred.projection_source ?? predicted.projection_source ?? null,
+    computed_at: pred.computed_at ?? predicted.computed_at ?? null,
+    qb: projectionQb(pred),
   };
 }
+
+type LooseProjection = {
+  model_version?: string | null;
+  prediction_basis?: string | null;
+  projection_source?: string | null;
+  computed_at?: string | null;
+  qb?: { home_qb_name?: string | null; away_qb_name?: string | null } | null;
+  home_score?: number | null;
+  away_score?: number | null;
+  home_win_prob?: number | null;
+  away_win_prob?: number | null;
+  expected_margin?: number | null;
+  histogram?: { bins?: unknown[] };
+};
 
 type LooseH2H = {
   team_a?: string;
@@ -797,9 +884,17 @@ type LooseH2H = {
   unit_edges?: UnitEdges;
   matchup_notes?: string[];
   style?: { a: StyleFingerprint; b: StyleFingerprint };
-  projection?: H2HView["projection"];
+  projection?: H2HView["projection"] | LooseProjection | null;
   sample?: SampleInfo;
 };
+
+function withProjection(payload: LooseH2H): H2HView["projection"] {
+  const built = buildProjection(payload.predicted_matchup);
+  const server = payload.projection;
+  if (!server) return built;
+  if (!built) return server as H2HView["projection"];
+  return { ...built, ...server } as H2HView["projection"];
+}
 
 export function presentH2H(payload: LooseH2H): H2HView {
   const teamA = payload.team_a ?? "";
@@ -824,7 +919,7 @@ export function presentH2H(payload: LooseH2H): H2HView {
     unit_edges: unit,
     matchup_notes: payload.matchup_notes ?? matchupNotes(unit),
     style: payload.style ?? buildStyle(profileA, profileB, teamA, teamB),
-    projection: payload.projection ?? buildProjection(payload.predicted_matchup),
+    projection: withProjection(payload),
     sample: payload.sample ?? buildSample(payload),
     market_lines: lines,
     as_of: payload.as_of ?? lines.as_of ?? null,

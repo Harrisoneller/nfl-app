@@ -25,6 +25,7 @@ from ..utils.teams import canonical_team
 from . import analytics_service, artifact_cache, betting_service, elo_service, predictions_service
 from .h2h_matchup import (
     assemble_market_lines,
+    build_projection,
     capture_in_season,
     capture_is_pregame,
     consensus_line_history,
@@ -41,6 +42,9 @@ L1_TTL = 60 * 30  # 30 min
 ACTIVE_TTL = 60 * 60 * 24  # 24h
 RECOMPUTE_BUDGET_SECONDS = 2.5
 PREWARM_CONCURRENCY = 8
+# Serve-time read of the week artifact. Short so a cold slate compute never
+# starts, and a slow database does not hold the H2H page.
+_HEADLINE_PEEK_TIMEOUT_SECONDS = 0.75
 
 # Completed regular-season weeks required before unit bars, the team profile,
 # and the W-L record leave the prior season. The slate week is one ahead of
@@ -81,7 +85,7 @@ async def head_to_head(
     a = canonical_team(a_raw) or a_raw
     b = canonical_team(b_raw) or b_raw
     if a == b:
-        return _finish({"error": "Pick two different teams"})  # never cache the error case
+        return await _serve({"error": "Pick two different teams"})  # never cache the error case
     season = season or current_or_upcoming_season()
 
     final_count = _final_games_count(db, season)
@@ -98,8 +102,8 @@ async def head_to_head(
     # five minutes before that kickoff.
     key = f"{a}:{b}:{season}:v{final_count}:agg{agg_rev}:lines3:sched"
     # cs1: profile and record follow the current season, or the early fallback.
-    # Kept on its own line so a headline suffix on the stem stays a separate edit.
-    key = f"{key}:cs1"
+    # hl1: the headline is the week-board prediction when that game is on it.
+    key = f"{key}:cs1:hl1"
     cache_args = dict(
         kind="h2h",
         key=key,
@@ -119,7 +123,7 @@ async def head_to_head(
     )
     if fallback is None:
         try:
-            return _finish(await asyncio.shield(compute_task))
+            return await _serve(await asyncio.shield(compute_task))
         except asyncio.CancelledError:
             # Outer budget tripped before any cache existed — let the router
             # serve its summary fallback. Background compute keeps running and
@@ -130,10 +134,10 @@ async def head_to_head(
         cached = await asyncio.wait_for(
             asyncio.shield(compute_task), timeout=RECOMPUTE_BUDGET_SECONDS,
         )
-        return _finish(cached)
+        return await _serve(cached)
     except asyncio.TimeoutError:
         log.warning("h2h_recompute_timed_out_serving_stale", key=key, stale_key=fallback["key"])
-        return _finish(_with_stale_cache_meta(
+        return await _serve(_with_stale_cache_meta(
             fallback["payload"],
             requested_key=key,
             stale_key=fallback["key"],
@@ -141,7 +145,7 @@ async def head_to_head(
         ))
     except Exception as e:  # noqa: BLE001
         log.warning("h2h_recompute_failed_serving_stale", key=key, error=str(e)[:160])
-        return _finish(_with_stale_cache_meta(
+        return await _serve(_with_stale_cache_meta(
             fallback["payload"],
             requested_key=key,
             stale_key=fallback["key"],
@@ -284,6 +288,164 @@ async def _slate_week(season: int, now: datetime) -> int | None:
     return int(week)
 
 
+def _prediction_for_game(payload: dict | None, game_id: str) -> dict | None:
+    """The week artifact's prediction for this id, or None."""
+    if not isinstance(payload, dict) or not game_id:
+        return None
+    games = payload.get("games")
+    if not isinstance(games, list):
+        return None
+    wanted = str(game_id)
+    for game in games:
+        if isinstance(game, dict) and str(game.get("id") or "") == wanted:
+            pred = game.get("prediction")
+            return pred if isinstance(pred, dict) else None
+    return None
+
+
+def _labeled_week_prediction(pred: dict, computed_at: Any) -> dict:
+    """Copy the week prediction and mark it as the shared headline.
+
+    The artifact cache returns the stored dict by reference. Writing
+    ``projection_source`` onto it would change the next /week response.
+    """
+    out = dict(pred)
+    out["projection_source"] = "week_predictions"
+    if not out.get("computed_at") and isinstance(computed_at, str) and computed_at.strip():
+        out["computed_at"] = computed_at
+    return out
+
+
+def _peek_week_artifact_sync(season: int, week: int | None, game_id: str) -> dict | None:
+    """Read a stored week artifact that already contains this game.
+
+    ``latest_by_prefix`` does not compute, so a cold slate cannot block H2H.
+    An expired row is still the last qb-ridge-v5 slate. The exact week key is
+    the one ``week_slate`` writes; ``next`` is the key used when the caller
+    has not resolved the week number yet.
+    """
+    keys: list[str] = []
+    if isinstance(week, int) and not isinstance(week, bool):
+        keys.append(predictions_service.week_predictions_cache_key(season, week))
+    nxt = predictions_service.week_predictions_cache_key(season, None)
+    if nxt not in keys:
+        keys.append(nxt)
+    try:
+        db = SessionLocal()
+    except Exception:  # noqa: BLE001
+        return None
+    try:
+        for key in keys:
+            row = artifact_cache.latest_by_prefix(
+                db,
+                kind="week_predictions",
+                key_prefix=key,
+                include_expired=True,
+            )
+            payload = row.get("payload") if isinstance(row, dict) else None
+            if isinstance(payload, dict) and _prediction_for_game(payload, game_id) is not None:
+                return payload
+        return None
+    except Exception:  # noqa: BLE001 — a cache miss keeps the embedded headline
+        return None
+    finally:
+        db.close()
+
+
+async def _read_week_headline(
+    season: int, week: int | None, game_id: str,
+) -> dict | None:
+    """Bounded peek. On timeout, the caller keeps the embedded label."""
+    try:
+        return await asyncio.wait_for(
+            asyncio.to_thread(_peek_week_artifact_sync, season, week, game_id),
+            timeout=_HEADLINE_PEEK_TIMEOUT_SECONDS,
+        )
+    except TimeoutError:
+        log.warning(
+            "h2h_headline_peek_timeout", season=season, week=week, game_id=game_id,
+        )
+        return None
+    except Exception as e:  # noqa: BLE001
+        log.warning("h2h_headline_peek_failed", error=str(e)[:160])
+        return None
+
+
+async def _overlay_week_headline(payload: Any) -> Any:
+    """Replace a stored headline with the week artifact when that game is on it.
+
+    Hypothetical pairs stay on the neutral-site model. A missing row or a
+    timed-out read keeps the prediction and label already in the payload.
+    """
+    if not isinstance(payload, dict):
+        return payload
+    matchup = payload.get("predicted_matchup")
+    if not isinstance(matchup, dict) or matchup.get("hypothetical"):
+        return payload
+    embedded = matchup.get("prediction")
+    if isinstance(embedded, dict) and embedded.get("projection_source") == "hypothetical_v4":
+        return payload
+    game_id = matchup.get("game_id")
+    if not game_id:
+        return payload
+    season = payload.get("season")
+    if isinstance(season, bool) or not isinstance(season, int):
+        return payload
+    week = matchup.get("week")
+    week_i = week if isinstance(week, int) and not isinstance(week, bool) else None
+    artifact = await _read_week_headline(season, week_i, str(game_id))
+    raw = _prediction_for_game(artifact if isinstance(artifact, dict) else None, str(game_id))
+    if raw is None:
+        return payload
+    computed_at = artifact.get("computed_at") if isinstance(artifact, dict) else None
+    pred = _labeled_week_prediction(raw, computed_at)
+    out = dict(payload)
+    new_matchup = dict(matchup)
+    new_matchup["prediction"] = pred
+    out["predicted_matchup"] = new_matchup
+    out["projection"] = build_projection(new_matchup)
+    return out
+
+
+async def _serve(payload: Any) -> Any:
+    """Overlay the week headline, then attach the read-time presentation."""
+    try:
+        payload = await _overlay_week_headline(payload)
+    except Exception as e:  # noqa: BLE001 — serve the embedded headline
+        log.warning("h2h_headline_overlay_failed", error=str(e)[:160])
+    return _finish(payload)
+
+
+async def _headline_prediction(
+    db: Session, season: int, week: int | None, game_id: str | None,
+) -> dict | None:
+    """This game's prediction from ``predict_week``, unchanged.
+
+    That call is the /week cache. Callers copy the dict before adding an
+    H2H-only label so the stored slate is not mutated.
+    """
+    if not game_id:
+        return None
+    try:
+        payload = await predictions_service.predict_week(db, season, week)
+    except Exception as e:  # noqa: BLE001 — fall through to the legacy predictor
+        log.warning("h2h_headline_predict_week_failed", error=str(e)[:160])
+        return None
+    if not isinstance(payload, dict):
+        return None
+    return _prediction_for_game(payload, str(game_id))
+
+
+async def _scoring_aggs(season: int) -> dict:
+    """Points rates for the legacy predictor. Empty when neither season has any."""
+    aggs = await analytics_service._team_pbp_aggregates(season, allow_live_fallback=False)
+    if not aggs:
+        aggs = await analytics_service._team_pbp_aggregates(
+            season - 1, allow_live_fallback=False,
+        )
+    return aggs or {}
+
+
 async def _compute_head_to_head(
     db: Session, a: str, b: str, season: int,
 ) -> dict[str, Any]:
@@ -302,35 +464,43 @@ async def _compute_head_to_head(
     record_b = await analytics_service._team_record(b, profile_season)
 
     # ---- Predicted matchup ---------------------------------------------------
-    # If the two teams play in the current season, surface the game prediction.
+    # If the two teams play in the current season, use the week board's
+    # prediction for that game. predict_week is the same cache /week reads.
+    # A slate miss keeps the legacy single-game model and is labeled as such.
+    # A pair with no meeting is a neutral-site v4 estimate, not that slate.
     upcoming_game = await _scheduled_meeting(season, a, b)
-    aggs = await analytics_service._team_pbp_aggregates(season, allow_live_fallback=False)
-    if not aggs:
-        aggs = await analytics_service._team_pbp_aggregates(season - 1, allow_live_fallback=False)
 
     predicted_game = None
     if upcoming_game:
-        h = upcoming_game["home_team"]
-        away = upcoming_game["away_team"]
-        h_off = (aggs.get(h) or {}).get("points_per_game")
-        a_off = (aggs.get(away) or {}).get("points_per_game")
-        h_def = (aggs.get(h) or {}).get("points_allowed_per_game")
-        a_def = (aggs.get(away) or {}).get("points_allowed_per_game")
-        # Scheduled meetings on this page still use the legacy predictor.
-        # The week board is qb-ridge-v5 when that model is available; sharing
-        # one stored row across surfaces is a separate change. The version
-        # stamp below is what the UI is allowed to print.
-        pred = predictions_service.predict_game(
-            ratings.get(h, elo_service.INITIAL_RATING),
-            ratings.get(away, elo_service.INITIAL_RATING),
-            home_off_ppg=h_off, away_off_ppg=a_off,
-            home_def_ppg_allowed=h_def, away_def_ppg_allowed=a_def,
-            home_aggs=aggs.get(h), away_aggs=aggs.get(away),
+        headline = await _headline_prediction(
+            db,
+            season,
+            upcoming_game.get("week"),
+            upcoming_game.get("game_id"),
         )
-        pred["prediction_basis"] = "model_only"
+        if headline is not None:
+            pred = _labeled_week_prediction(headline, None)
+        else:
+            aggs = await _scoring_aggs(season)
+            h = upcoming_game["home_team"]
+            away = upcoming_game["away_team"]
+            h_off = (aggs.get(h) or {}).get("points_per_game")
+            a_off = (aggs.get(away) or {}).get("points_per_game")
+            h_def = (aggs.get(h) or {}).get("points_allowed_per_game")
+            a_def = (aggs.get(away) or {}).get("points_allowed_per_game")
+            pred = predictions_service.predict_game(
+                ratings.get(h, elo_service.INITIAL_RATING),
+                ratings.get(away, elo_service.INITIAL_RATING),
+                home_off_ppg=h_off, away_off_ppg=a_off,
+                home_def_ppg_allowed=h_def, away_def_ppg_allowed=a_def,
+                home_aggs=aggs.get(h), away_aggs=aggs.get(away),
+            )
+            pred["prediction_basis"] = "model_only"
+            pred["projection_source"] = "legacy_fallback"
         predicted_game = {**upcoming_game, "prediction": pred}
     else:
         # Hypothetical: simulate a neutral-site matchup between them this week.
+        aggs = await _scoring_aggs(season)
         h_off = (aggs.get(a) or {}).get("points_per_game")
         b_off = (aggs.get(b) or {}).get("points_per_game")
         h_def = (aggs.get(a) or {}).get("points_allowed_per_game")
@@ -343,6 +513,7 @@ async def _compute_head_to_head(
             home_aggs=aggs.get(a), away_aggs=aggs.get(b),
         )
         pred["prediction_basis"] = "model_only"
+        pred["projection_source"] = "hypothetical_v4"
         predicted_game = {
             "home_team": a, "away_team": b, "week": None, "gameday": None,
             "neutral_site": True, "hypothetical": True, "prediction": pred,
@@ -850,18 +1021,6 @@ def _decision_metrics(
 
     pred = predicted_game.get("prediction") if predicted_game else None
     if pred:
-        spread = pred.get("predicted_spread")
-        if isinstance(spread, (int, float)):
-            proxy = round(float(spread) * 0.85, 2)
-            favored = predicted_game.get("home_team") if proxy <= 0 else predicted_game.get("away_team")
-            out.append({
-                "key": "injury_adjusted_spread_proxy",
-                "label": "Availability-adjusted spread proxy",
-                "value": proxy,
-                "favored": favored,
-                "detail": "Heuristic: 15% shrink toward pick'em to absorb unknown availability shocks.",
-            })
-
         explainability = pred.get("explainability") or {}
         confidence = explainability.get("confidence_context") if isinstance(explainability, dict) else {}
         out.append({

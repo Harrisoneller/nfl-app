@@ -7,7 +7,7 @@ import { usePathname, useRouter, useSearchParams } from "next/navigation";
 import { api, type WeekSlateGame, type WeekSlateResponse } from "@/lib/api";
 import { spreadEdgeSide } from "@/lib/edge";
 import { formatHomeSpread, headlineSourceLabel } from "@/lib/headline";
-import { formatScheduleKickoff } from "@/lib/kickoff";
+import { formatCentralTimestamp, formatScheduleKickoff } from "@/lib/kickoff";
 import { Card } from "@/components/Card";
 import { TeamLogo } from "@/components/TeamLogo";
 import { WinProbBar } from "@/components/predictions/WinProbBar";
@@ -51,6 +51,7 @@ export function WeekSlateView({
   );
 
   const activeWeek = weekKey ?? data?.week ?? null;
+  const slateAsOf = formatCentralTimestamp(data?.computed_at);
 
   return (
     <div className="space-y-6">
@@ -112,7 +113,10 @@ export function WeekSlateView({
             </span>
             <span>{data.n_games} games</span>
             <Legend />
-            <span className="text-[11px] opacity-70 ml-auto">{data.model_version}</span>
+            <span className="text-[11px] opacity-70 ml-auto">
+              {data.model_version}
+              {slateAsOf ? ` · as of ${slateAsOf}` : ""}
+            </span>
           </div>
 
           {data.partial && data.games.length === 0 ? (

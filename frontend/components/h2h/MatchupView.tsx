@@ -10,13 +10,15 @@ import { WinProbBar } from "@/components/predictions/WinProbBar";
 import { TrendSeries } from "@/components/charts/MultiTrendLine";
 import { teamMetricFmt, teamMetricLabel } from "@/lib/metrics";
 import { formatHomeSpread } from "@/lib/headline";
-import { formatScheduleKickoff } from "@/lib/kickoff";
+import { formatCentralTimestamp, formatScheduleKickoff } from "@/lib/kickoff";
 import { pairColors } from "@/lib/team-colors";
 import {
   SideMatchup,
   StyleItem,
   presentH2H,
   ordinal,
+  projectionSourceLabel,
+  projectionStarterLabel,
 } from "@/lib/h2h-edges";
 
 const MultiTrendLine = dynamic(
@@ -278,14 +280,21 @@ function ProjectionStrip({
         gameday: proj.gameday,
         gametime: proj.gametime,
       });
+  const sourceLabel = projectionSourceLabel(proj, formatCentralTimestamp(proj.computed_at));
+  const starters = projectionStarterLabel(proj);
+  const contextBits = [
+    proj.hypothetical ? null : proj.week ? `Week ${proj.week}` : null,
+    kickoff,
+    proj.game_script,
+  ].filter((bit): bit is string => Boolean(bit));
   return (
     <section className="panel p-4 md:p-5 space-y-4">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-semibold">Projection</h2>
-        <span className="text-[11px] text-muted">
-          {proj.hypothetical ? "Neutral-site model" : proj.week ? `Week ${proj.week}` : "Model"}
-          {kickoff ? ` · ${kickoff}` : ""}
-          {proj.game_script ? ` · ${proj.game_script}` : ""}
+        <span className="text-right text-[11px] text-muted leading-snug">
+          {contextBits.length > 0 && <span className="block">{contextBits.join(" · ")}</span>}
+          <span className="block">{sourceLabel}</span>
+          {starters && <span className="block">{starters}</span>}
         </span>
       </div>
       <div className="flex items-end justify-between gap-4">

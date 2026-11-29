@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { formatScheduleKickoff } from "./kickoff.ts";
+import { formatCentralTimestamp, formatScheduleKickoff } from "./kickoff.ts";
 import {
   EDGE_BIG_AT,
   EDGE_EVEN_BELOW,
@@ -18,6 +18,8 @@ import {
   matchupNotes,
   presentH2H,
   profileSeasonLabel,
+  projectionSourceLabel,
+  projectionStarterLabel,
   renderNote,
 } from "./h2h-edges.ts";
 
@@ -279,4 +281,104 @@ test("profile season label names the current season or the early fallback", () =
   const blob = `${current.profile_season_label} ${fallback.profile_season_label}`.toLowerCase();
   assert.equal(blob.includes("cover"), false);
   assert.equal(blob.includes("over_prob"), false);
+});
+
+test("buildProjection passes through the headline label and starting QB", () => {
+  const proj = buildProjection({
+    home_team: "SF",
+    away_team: "SEA",
+    hypothetical: false,
+    week: 12,
+    game_id: "2026_12_SEA_SF",
+    prediction: {
+      predicted_home_score: 19.4,
+      predicted_away_score: 23.5,
+      home_win_prob: 0.392,
+      away_win_prob: 0.608,
+      model_version: "qb-ridge-v5",
+      prediction_basis: "model_only",
+      projection_source: "week_predictions",
+      computed_at: "2026-11-29T15:04:00+00:00",
+      distribution: { expected_margin: -4.2 },
+      inputs: {
+        v5: { qb: { home_qb_name: "Mac Jones", away_qb_name: "Sam Darnold" } },
+      },
+    },
+  });
+  assert.ok(proj);
+  assert.equal(proj.model_version, "qb-ridge-v5");
+  assert.equal(proj.prediction_basis, "model_only");
+  assert.equal(proj.projection_source, "week_predictions");
+  assert.equal(proj.computed_at, "2026-11-29T15:04:00+00:00");
+  assert.equal(proj.qb?.home_qb_name, "Mac Jones");
+  assert.equal(proj.qb?.away_qb_name, "Sam Darnold");
+  assert.equal(proj.expected_margin, -4.2);
+  assert.equal(
+    projectionSourceLabel(proj, formatCentralTimestamp(proj.computed_at)),
+    projectionSourceLabel(
+      { model_version: "qb-ridge-v5", projection_source: "week_predictions" },
+      formatCentralTimestamp("2026-11-29T15:04:00+00:00"),
+    ),
+  );
+  assert.match(projectionSourceLabel(proj, formatCentralTimestamp(proj.computed_at)), /^qb-ridge-v5 · as of /);
+  assert.match(projectionSourceLabel(proj, formatCentralTimestamp(proj.computed_at)), /CST|CDT/);
+  assert.equal(projectionStarterLabel(proj), "SEA Sam Darnold · SF Mac Jones");
+  assert.equal(
+    projectionSourceLabel({ hypothetical: true, projection_source: "hypothetical_v4" }, null),
+    "Neutral-site estimate (v4)",
+  );
+  assert.equal(
+    projectionSourceLabel({ projection_source: "legacy_fallback", model_version: "epa-elo-ctx-v4" }, "Nov 29"),
+    "Fallback model",
+  );
+});
+
+test("a slate row and an H2H projection share the week headline", () => {
+  const prediction = {
+    predicted_home_score: 19.4,
+    predicted_away_score: 23.5,
+    home_win_prob: 0.392,
+    away_win_prob: 0.608,
+    predicted_total: 42.9,
+    model_version: "qb-ridge-v5",
+    prediction_basis: "model_only",
+    projection_source: "week_predictions",
+    computed_at: "2026-11-29T15:04:00+00:00",
+    distribution: { expected_margin: -4.2 },
+    inputs: { v5: { qb: { home_qb_name: "Mac Jones", away_qb_name: "Sam Darnold" } } },
+  };
+  const slateRow = {
+    id: "2026_12_SEA_SF",
+    home_team_id: "SF",
+    away_team_id: "SEA",
+    home_win_prob: prediction.home_win_prob,
+    predicted_total: prediction.predicted_total,
+    predicted_home_score: prediction.predicted_home_score,
+    predicted_away_score: prediction.predicted_away_score,
+    model_version: prediction.model_version,
+    prediction_basis: prediction.prediction_basis,
+    distribution: prediction.distribution,
+  };
+  const proj = buildProjection({
+    home_team: slateRow.home_team_id,
+    away_team: slateRow.away_team_id,
+    game_id: slateRow.id,
+    week: 12,
+    prediction,
+  });
+  assert.ok(proj);
+  assert.equal(proj.expected_margin, slateRow.distribution.expected_margin);
+  assert.equal(proj.expected_margin, -4.2);
+  assert.equal(proj.home_win_prob, slateRow.home_win_prob);
+  assert.equal(proj.home_win_prob, 0.392);
+  assert.equal(proj.model_version, slateRow.model_version);
+  assert.equal(proj.model_version, "qb-ridge-v5");
+  assert.equal(proj.home_score, slateRow.predicted_home_score);
+  assert.equal(proj.away_score, slateRow.predicted_away_score);
+  assert.equal(slateRow.predicted_total, 42.9);
+  assert.equal(Math.round(((proj.home_score ?? 0) + (proj.away_score ?? 0)) * 10) / 10, slateRow.predicted_total);
+  assert.equal(proj.qb?.home_qb_name, "Mac Jones");
+  const blob = JSON.stringify(proj).toLowerCase();
+  assert.equal(blob.includes("cover"), false);
+  assert.equal(blob.includes("\"edge\""), false);
 });
