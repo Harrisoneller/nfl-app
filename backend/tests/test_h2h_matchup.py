@@ -63,21 +63,24 @@ def test_gap_thresholds_are_the_documented_constants():
 def test_notes_use_the_biggest_gaps_and_name_substitutes():
     profile_a = {
         "season": 2025,
+        "record": {"wins": 10, "losses": 6, "ties": 0},
         "metrics": {
-            "off_pass_epa_per_play": _card(90, 0.16),
-            "def_epa_per_play": _card(80, 0.01),
+            "adj_off_pass_epa_per_play": _card(90, 0.20),
+            "adj_def_pass_epa_per_play": _card(80, -0.05),
         },
     }
     profile_b = {
         "season": 2025,
+        "record": {"wins": 11, "losses": 6, "ties": 0},
         "metrics": {
-            "off_pass_epa_per_play": _card(40, 0.02),
-            "def_epa_per_play": _card(20, 0.10),
+            "adj_off_pass_epa_per_play": _card(40, 0.02),
+            "adj_def_pass_epa_per_play": _card(20, 0.12),
         },
     }
     edges = build_unit_edges(profile_a, profile_b, "DAL", "PHI")
+    assert edges["phases"][0]["coming_soon"] is None
     pass_lane = edges["phases"][0]["lanes"][0]
-    assert pass_lane["substitute"] is True
+    assert pass_lane["substitute"] is False
     assert pass_lane["a"]["gap"] == 70.0
     assert pass_lane["a"]["label"] == "Big edge"
     assert pass_lane["a"]["favored"] == "offense"
@@ -114,7 +117,7 @@ def test_notes_use_the_biggest_gaps_and_name_substitutes():
     ]
     assert notes[0].startswith("DAL has a big edge in Pass EPA / play against PHI's defense:")
     assert "90th offense versus 20th defense" in notes[0]
-    assert "Pass defense is not split" in notes[0]
+    assert "overall EPA allowed" not in notes[0]
     blob = " ".join(notes).lower()
     for banned in _FORBIDDEN:
         assert banned not in blob
@@ -141,7 +144,7 @@ def test_note_generator_caps_at_five_and_orders_by_gap():
     notes = matchup_notes(build_unit_edges(profile_a, profile_b, "DAL", "PHI"))
     assert len(notes) == NOTE_MAX
     # Largest gap is DAL 3rd-down offense 95 vs PHI defense 5.
-    assert notes[0].startswith("DAL has a big edge in 3rd/4th down Conversion rate")
+    assert notes[0].startswith("DAL has a big edge in 3rd down 3rd-down conv %")
     assert "95th" in notes[0]
 
 
@@ -218,13 +221,13 @@ def test_early_sample_uses_games_played():
     assert build_sample(payload)["early"] is False
 
 
-def test_style_labels_the_sacks_substitute_and_missing_fourth_down():
+def test_style_is_volume_and_hides_missing_chips():
     style = build_style(
         {"metrics": {
             "pass_rate_neutral": _card(73.4, 0.483),
             "off_plays_per_game": _card(95.3, 64.8824),
-            "off_explosive_play_rate": _card(70.3, 0.0626),
             "sacks_per_game": _card(29.7, 2.0588),
+            "sack_rate": _card(80, 0.07),
         }},
         {"metrics": {}},
         "DAL",
@@ -232,15 +235,14 @@ def test_style_labels_the_sacks_substitute_and_missing_fourth_down():
     )
     by_id = {item["id"]: item for item in style["a"]["items"]}
     assert by_id["neutral_pass"]["display"] == "48.3%"
-    assert by_id["neutral_pass"]["substitute"] is False
-    assert by_id["pace"]["metric"] == "off_plays_per_game"
-    assert by_id["pace"]["substitute"] is True
-    assert "plays per game" in by_id["pace"]["note"]
-    assert by_id["fourth"]["display"] == "—"
-    assert "not in the stored aggregate" in by_id["fourth"]["note"]
-    assert by_id["pressure"]["metric"] == "sacks_per_game"
-    assert "sacks per game" in by_id["pressure"]["note"]
-    assert by_id["explosive"]["display"] == "6.3%"
+    assert by_id["volume"]["label"] == "Volume"
+    assert by_id["volume"]["display"] == "64.9"
+    assert "fourth" not in by_id
+    assert "pressure" not in by_id
+    assert by_id["sack"]["label"] == "Sack rate"
+    assert by_id["sack"]["display"] == "7.0%"
+    assert "fourth" not in {item["id"] for item in style["b"]["items"]}
+    assert "sack" not in {item["id"] for item in style["b"]["items"]}
 
 
 def test_present_strips_market_edges_and_adds_unit_edges():
@@ -249,12 +251,12 @@ def test_present_strips_market_edges_and_adds_unit_edges():
         "team_b": "PHI",
         "profile": {
             "a": {"season": 2025, "metrics": {
-                "off_pass_epa_per_play": _card(90),
-                "def_epa_per_play": _card(80),
+                "adj_off_pass_epa_per_play": _card(90, 0.20),
+                "adj_def_pass_epa_per_play": _card(80, -0.05),
             }, "record": {"wins": 7, "losses": 9, "ties": 1}},
             "b": {"season": 2025, "metrics": {
-                "off_pass_epa_per_play": _card(40),
-                "def_epa_per_play": _card(20),
+                "adj_off_pass_epa_per_play": _card(40, 0.02),
+                "adj_def_pass_epa_per_play": _card(20, 0.12),
             }, "record": {"wins": 11, "losses": 6, "ties": 0}},
         },
         "predicted_matchup": {
@@ -330,6 +332,67 @@ def test_h2h_ui_sources_have_no_market_edge_language():
         assert banned not in blob, banned
 
 
+def test_pass_and_rush_do_not_share_overall_defense_and_tiny_epa_is_even():
+    bare = {
+        "season": 2025,
+        "record": {"wins": 8, "losses": 8, "ties": 0},
+        "metrics": {
+            "off_pass_epa_per_play": _card(90, 0.2),
+            "off_rush_epa_per_play": _card(40, 0.0),
+            "def_epa_per_play": _card(10, 0.1),
+            "off_epa_per_play": _card(70, 0.08),
+            "def_success_rate": _card(40, 0.45),
+            "off_success_rate": _card(60, 0.44),
+        },
+    }
+    edges = build_unit_edges(bare, bare, "DAL", "PHI")
+    by_id = {phase["id"]: phase for phase in edges["phases"]}
+    assert by_id["pass"]["lanes"] == []
+    assert by_id["pass"]["coming_soon"].startswith("Coming soon")
+    assert by_id["rush"]["lanes"] == []
+    assert by_id["early"]["label"] == "Overall offense"
+    assert by_id["early"]["lanes"]
+    # Same raw EPA on both sides of a real split is not an edge.
+    split = {
+        "season": 2025,
+        "record": {"wins": 2, "losses": 0, "ties": 0},
+        "metrics": {
+            "adj_off_pass_epa_per_play": _card(95, 0.11),
+            "adj_def_pass_epa_per_play": _card(10, 0.09),
+        },
+    }
+    other = {
+        "season": 2025,
+        "record": {"wins": 8, "losses": 4, "ties": 0},
+        "metrics": {
+            "adj_off_pass_epa_per_play": _card(40, 0.00),
+            "adj_def_pass_epa_per_play": _card(20, 0.10),
+        },
+    }
+    lane = build_unit_edges(split, other, "DAL", "PHI")["phases"][0]["lanes"][0]
+    # 95 - 20 = 75 percentile points, but EPA gap is 0.02 and DAL has 2 games.
+    assert lane["a"]["label"] == "Even"
+    wide = {
+        "season": 2025,
+        "record": {"wins": 2, "losses": 0, "ties": 0},
+        "metrics": {
+            "adj_off_pass_epa_per_play": _card(95, 0.30),
+            "adj_def_pass_epa_per_play": _card(80, 0.00),
+        },
+    }
+    wide_b = {
+        "season": 2025,
+        "record": {"wins": 8, "losses": 4, "ties": 0},
+        "metrics": {
+            "adj_off_pass_epa_per_play": _card(40, 0.00),
+            "adj_def_pass_epa_per_play": _card(15, 0.10),
+        },
+    }
+    capped = build_unit_edges(wide, wide_b, "DAL", "PHI")["phases"][0]["lanes"][0]
+    assert capped["a"]["gap"] == 80.0
+    assert capped["a"]["label"] == "Edge"
+
+
 def test_phase_and_style_rates_from_a_small_play_frame():
     rows = []
     for i in range(80):
@@ -364,8 +427,17 @@ def test_phase_and_style_rates_from_a_small_play_frame():
     assert "off_early_epa_per_play" in out["DAL"]
     assert "def_rz_success_rate" in out["PHI"]
     assert "off_pass_epa_per_play" not in out["DAL"]
-    assert 0 < out["DAL"]["fourth_down_go_rate"] < 1
-    assert out["PHI"]["pressure_rate"] > 0
+    situational = pd.DataFrame([
+        {
+            "posteam": "DAL", "defteam": "PHI", "play_type": "pass" if i < 3 else "punt",
+            "down": 4, "ydstogo": 2, "yardline_100": 35,
+            "posteam_score": 14, "defteam_score": 17,
+        }
+        for i in range(6)
+    ])
+    styled: dict = {}
+    _add_style_rates(styled, situational)
+    assert 0 < styled["DAL"]["fourth_down_go_rate"] < 1
 
 
 def _keys(obj, found=None):

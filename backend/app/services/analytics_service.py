@@ -147,6 +147,9 @@ TEAM_METRICS: list[tuple[str, str, bool]] = [
     ("adj_def_rz_success_rate", "pbp_def", False),
     ("fourth_down_go_rate", "pbp_team", True),
     ("pressure_rate", "pbp_def", True),
+    ("off_explosive_split_rate", "pbp_off", True),
+    ("def_explosive_split_rate", "pbp_def", False),
+    ("sack_rate", "pbp_def", True),
 ]
 
 
@@ -236,32 +239,32 @@ def _add_phase_rates(out: dict[str, dict[str, float]], pbp: pd.DataFrame) -> Non
 
 
 def _add_style_rates(out: dict[str, dict[str, float]], raw: pd.DataFrame) -> None:
-    """4th-down go rate and a pressure proxy. Needs the unfiltered play frame."""
-    if raw is None or len(raw) == 0 or "play_type" not in raw.columns:
+    """4th-down go rate on the situation the H2H chip uses.
+
+    4th and 1–4, between the opponent 45 and the opponent 25, and not
+    trailing by more than 16. Go = pass or run. The chip stays hidden until
+    this rate exists, so a looser go-rate is not stored in its place.
+    """
+    need = {"down", "ydstogo", "yardline_100", "play_type", "posteam", "posteam_score", "defteam_score"}
+    if raw is None or len(raw) == 0 or not need.issubset(raw.columns):
         return
-    if "down" in raw.columns and "posteam" in raw.columns:
-        down = pd.to_numeric(raw["down"], errors="coerce")
-        fourth = raw[down == 4]
-        for tm, plays in fourth.groupby("posteam"):
-            if not tm:
-                continue
-            decided = plays[plays["play_type"].isin(["pass", "run", "punt", "field_goal"])]
-            if len(decided) < 8:
-                continue
-            goes = decided["play_type"].isin(["pass", "run"])
-            out.setdefault(tm, {})["fourth_down_go_rate"] = float(goes.mean())
-    if "defteam" not in raw.columns:
-        return
-    passes = raw[raw["play_type"] == "pass"]
-    hit_col = "qb_hit" if "qb_hit" in passes.columns else ("sack" if "sack" in passes.columns else None)
-    if hit_col is None:
-        return
-    for tm, plays in passes.groupby("defteam"):
-        if not tm or len(plays) < 30:
+    down = pd.to_numeric(raw["down"], errors="coerce")
+    ytg = pd.to_numeric(raw["ydstogo"], errors="coerce")
+    yard = pd.to_numeric(raw["yardline_100"], errors="coerce")
+    off_score = pd.to_numeric(raw["posteam_score"], errors="coerce")
+    def_score = pd.to_numeric(raw["defteam_score"], errors="coerce")
+    spot = (
+        (down == 4)
+        & ytg.between(1, 4)
+        & yard.between(25, 45)
+        & ((off_score - def_score) >= -16)
+    )
+    fourth = raw[spot]
+    for tm, plays in fourth.groupby("posteam"):
+        if not tm or len(plays) < 5:
             continue
-        rate = _mean_or_none(plays[hit_col])
-        if rate is not None:
-            out.setdefault(tm, {})["pressure_rate"] = rate
+        goes = plays["play_type"].isin(["pass", "run"])
+        out.setdefault(tm, {})["fourth_down_go_rate"] = float(goes.mean())
 
 
 async def compute_team_pbp_aggregates(season: int) -> dict[str, dict[str, float]]:
@@ -293,6 +296,7 @@ async def compute_team_pbp_aggregates(season: int) -> dict[str, dict[str, float]
         out[tm]["off_pass_epa_per_play"] = float(passes["epa"].mean()) if len(passes) else None
         out[tm]["off_rush_epa_per_play"] = float(runs["epa"].mean()) if len(runs) else None
         out[tm]["off_explosive_play_rate"] = float((plays["yards_gained"] >= 20).mean())
+        # One trip per drive that reaches the opponent 20, not one row per play.
         rz = plays[plays["yardline_100"] <= 20]
         rz_drives = rz.groupby(["game_id", "drive"]).agg({"touchdown": "max"})
         out[tm]["off_red_zone_td_pct"] = float(rz_drives["touchdown"].mean()) if len(rz_drives) else None
@@ -362,6 +366,14 @@ async def compute_team_pbp_aggregates(season: int) -> dict[str, dict[str, float]
         adjusted = epa_adjust_service.compute_adjusted_metrics(pbp, prior=prior or None)
         for tm, metrics in adjusted.items():
             out.setdefault(tm, {}).update(metrics)
+        # H2H v1 splits: simple opponent adjustment, not ridge. Same PBP load.
+        for bundle in (
+            epa_adjust_service.simple_phase_metrics(pbp),
+            epa_adjust_service.explosive_split_rates(pbp),
+            epa_adjust_service.sack_rates(pbp),
+        ):
+            for tm, metrics in bundle.items():
+                out.setdefault(tm, {}).update(metrics)
     except Exception as e:  # noqa: BLE001 — adjusted layer must never sink base aggregates
         log.warning("epa_adjust_failed", season=season, error=str(e)[:200])
 

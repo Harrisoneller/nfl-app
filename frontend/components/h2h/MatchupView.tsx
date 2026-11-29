@@ -83,15 +83,20 @@ export function MatchupView({
             <p className="text-[11px] text-muted mt-1 max-w-xl">
               Each bar is that team&apos;s offense against the other team&apos;s defense.
               Bar length is the offense percentile. The tick is the defense percentile.
-              Both are versus the league. Big edge is a gap of {view.unit_edges.thresholds.big_at} or more,
+              Both are versus the league.               Big edge is a gap of {view.unit_edges.thresholds.big_at} or more,
               Edge is {view.unit_edges.thresholds.even_below} to {view.unit_edges.thresholds.big_at},
               and Even is under {view.unit_edges.thresholds.even_below}.
+              An EPA edge also needs at least {view.unit_edges.thresholds.epa_min} EPA/play between the units.
+              Until both teams have {view.unit_edges.thresholds.early_games} games, the strongest label is Edge.
             </p>
           </div>
         </div>
         {view.unit_edges.phases.map((phase) => (
           <div key={phase.id} className="space-y-2">
             <h3 className="text-sm font-semibold">{phase.label}</h3>
+            {phase.coming_soon && (
+              <p className="text-sm text-muted">{phase.coming_soon}</p>
+            )}
             {phase.lanes.length === 0 && phase.missing.length > 0 && (
               <p className="text-[11px] text-muted">{phase.missing.join(" ")}</p>
             )}

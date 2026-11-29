@@ -236,14 +236,8 @@ def compute_adjusted_metrics(
     for tm, ctx in context_metrics(pbp).items():
         out.setdefault(tm, {}).update(ctx)
 
-    # Phase splits (pass, rush, early downs, 3rd/4th, red zone). Same ridge,
-    # smaller slices. A slice that is too thin is skipped rather than published.
-    try:
-        for tm, metrics in phase_adjusted_metrics(pbp).items():
-            out.setdefault(tm, {}).update(metrics)
-    except Exception as e:  # noqa: BLE001 — phase layer must not sink the core fit
-        log.warning("epa_phase_adjust_failed", error=str(e)[:200])
-
+    # H2H phase splits use simple_phase_metrics (v1), not this ridge. Ridge
+    # phase effects stay available as phase_adjusted_metrics for a later pass.
     if prior and pw > 0:
         for tm, row in out.items():
             p = prior.get(tm) or {}
@@ -255,6 +249,184 @@ def compute_adjusted_metrics(
                 pv = p.get(key)
                 if isinstance(pv, (int, float)) and isinstance(value, (int, float)):
                     row[key] = (1 - w_prior) * float(value) + w_prior * (0.5 * float(pv))
+    return out
+
+
+# v1 opponent adjustment for H2H phases. Not ridge.
+# adjusted = raw − (play-weighted average of opponents' raw rates) + league average.
+# Garbage time (win probability outside 10–90%) is dropped before the rates.
+_GARBAGE_WP = (0.10, 0.90)
+_MIN_PHASE_PLAYS = 20
+
+
+def _dropback_and_rush(frame: pd.DataFrame) -> tuple[pd.Series, pd.Series]:
+    """Pass = dropbacks, including sacks and scrambles. Everything else is a rush.
+
+    nflverse types sacks as pass plays. Scrambles are typed as runs and pulled
+    into the dropback set when ``qb_scramble`` is present.
+    """
+    play = frame["play_type"]
+    if "qb_scramble" in frame.columns:
+        scramble = pd.to_numeric(frame["qb_scramble"], errors="coerce").fillna(0) > 0
+    else:
+        scramble = pd.Series(False, index=frame.index)
+    dropback = (play == "pass") | scramble
+    rush = (play == "run") & ~scramble
+    return dropback, rush
+
+
+def _garbage_time_off(frame: pd.DataFrame) -> pd.DataFrame:
+    """Keep plays with win probability from 10% to 90%. Empty if ``wp`` is missing."""
+    if frame is None or len(frame) == 0 or "wp" not in frame.columns:
+        return frame.iloc[0:0] if frame is not None else frame
+    wp = pd.to_numeric(frame["wp"], errors="coerce")
+    lo, hi = _GARBAGE_WP
+    return frame[wp.between(lo, hi)]
+
+
+def _rates_by_team(frame: pd.DataFrame, team_col: str) -> dict[str, dict[str, float]]:
+    out: dict[str, dict[str, float]] = {}
+    if frame is None or len(frame) == 0 or team_col not in frame.columns or "epa" not in frame.columns:
+        return out
+    has_sr = "success" in frame.columns
+    for tm, plays in frame.groupby(team_col):
+        if not tm or len(plays) < _MIN_PHASE_PLAYS:
+            continue
+        epa = pd.to_numeric(plays["epa"], errors="coerce").dropna()
+        if len(epa) < _MIN_PHASE_PLAYS:
+            continue
+        row: dict[str, float] = {"epa": float(epa.mean()), "plays": float(len(epa))}
+        if has_sr:
+            sr = pd.to_numeric(plays["success"], errors="coerce").dropna()
+            if len(sr) >= _MIN_PHASE_PLAYS:
+                row["success"] = float(sr.mean())
+        out[str(tm)] = row
+    return out
+
+
+def _play_weighted_opponent(
+    frame: pd.DataFrame, team_col: str, opp_col: str, opp_rates: dict[str, dict[str, float]], metric: str,
+) -> dict[str, float]:
+    """Each play contributes the opponent's season rate. Mean is play-weighted."""
+    if frame is None or len(frame) == 0:
+        return {}
+    rate = frame[opp_col].map(lambda opp: (opp_rates.get(str(opp)) or {}).get(metric))
+    usable = frame.assign(_rate=rate).dropna(subset=["_rate"])
+    if len(usable) == 0:
+        return {}
+    return {str(tm): float(vals.mean()) for tm, vals in usable.groupby(team_col)["_rate"]}
+
+
+def _adjust_phase(frame: pd.DataFrame, name: str) -> dict[str, dict[str, float]]:
+    """Simple opponent adjustment for one phase slice. Keys are ``adj_*_{name}_*``."""
+    if frame is None or len(frame) == 0 or "epa" not in frame.columns:
+        return {}
+    off = _rates_by_team(frame, "posteam")
+    deff = _rates_by_team(frame, "defteam")
+    if not off or not deff:
+        return {}
+    league_epa = float(pd.to_numeric(frame["epa"], errors="coerce").mean())
+    league_sr = None
+    if "success" in frame.columns:
+        sr = pd.to_numeric(frame["success"], errors="coerce").dropna()
+        if len(sr):
+            league_sr = float(sr.mean())
+    opp_def_epa = _play_weighted_opponent(frame, "posteam", "defteam", deff, "epa")
+    opp_off_epa = _play_weighted_opponent(frame, "defteam", "posteam", off, "epa")
+    opp_def_sr = _play_weighted_opponent(frame, "posteam", "defteam", deff, "success")
+    opp_off_sr = _play_weighted_opponent(frame, "defteam", "posteam", off, "success")
+    out: dict[str, dict[str, float]] = {}
+    for tm, row in off.items():
+        if tm not in opp_def_epa:
+            continue
+        slot = out.setdefault(tm, {})
+        slot[f"adj_off_{name}_epa_per_play"] = row["epa"] - opp_def_epa[tm] + league_epa
+        if league_sr is not None and "success" in row and tm in opp_def_sr:
+            slot[f"adj_off_{name}_success_rate"] = row["success"] - opp_def_sr[tm] + league_sr
+    for tm, row in deff.items():
+        if tm not in opp_off_epa:
+            continue
+        slot = out.setdefault(tm, {})
+        slot[f"adj_def_{name}_epa_per_play"] = row["epa"] - opp_off_epa[tm] + league_epa
+        if league_sr is not None and "success" in row and tm in opp_off_sr:
+            slot[f"adj_def_{name}_success_rate"] = row["success"] - opp_off_sr[tm] + league_sr
+    return out
+
+
+def simple_phase_metrics(pbp: pd.DataFrame) -> dict[str, dict[str, float]]:
+    """Opponent-adjusted EPA and success rate for pass, rush, and early downs.
+
+    Pass plays are dropbacks (sacks and scrambles included). Rush is every
+    other scrimmage play. Early downs are 1st and 2nd down inside the same
+    10–90% win-probability window. The adjustment is
+
+        raw − average raw rate of opponents faced + league average
+
+    Ridge team effects are not used here.
+    """
+    if pbp is None or len(pbp) == 0 or "play_type" not in pbp.columns:
+        return {}
+    kept = _garbage_time_off(pbp)
+    if kept is None or len(kept) == 0:
+        return {}
+    dropback, rush = _dropback_and_rush(kept)
+    slices = {
+        "pass": kept[dropback],
+        "rush": kept[rush],
+    }
+    if "down" in kept.columns:
+        down = pd.to_numeric(kept["down"], errors="coerce")
+        slices["early"] = kept[down.isin([1, 2])]
+    out: dict[str, dict[str, float]] = {}
+    for name, frame in slices.items():
+        for tm, metrics in _adjust_phase(frame, name).items():
+            out.setdefault(tm, {}).update(metrics)
+    return out
+
+
+def explosive_split_rates(pbp: pd.DataFrame) -> dict[str, dict[str, float]]:
+    """One explosive rate: rushes of 10+ and dropbacks of 20+, over those plays.
+
+    Scrambles count as dropbacks, same as the pass/rush split. Offense and
+    defense use the same thresholds.
+    """
+    if pbp is None or len(pbp) == 0 or "play_type" not in pbp.columns or "yards_gained" not in pbp.columns:
+        return {}
+    dropback, rush = _dropback_and_rush(pbp)
+    yards = pd.to_numeric(pbp["yards_gained"], errors="coerce")
+    explosive = (dropback & (yards >= 20)) | (rush & (yards >= 10))
+    denom = dropback | rush
+    out: dict[str, dict[str, float]] = {}
+
+    def _rate(team_col: str, key: str) -> None:
+        if team_col not in pbp.columns:
+            return
+        flags = pd.DataFrame({team_col: pbp[team_col], "exp": explosive, "keep": denom})
+        flags = flags[flags["keep"] & flags[team_col].notna()]
+        for tm, plays in flags.groupby(team_col):
+            if not tm or len(plays) < _MIN_PHASE_PLAYS:
+                continue
+            out.setdefault(str(tm), {})[key] = float(plays["exp"].mean())
+
+    _rate("posteam", "off_explosive_split_rate")
+    _rate("defteam", "def_explosive_split_rate")
+    return out
+
+
+def sack_rates(pbp: pd.DataFrame) -> dict[str, dict[str, float]]:
+    """Sacks per dropback faced. The denominator matches the pass split."""
+    if pbp is None or len(pbp) == 0 or "sack" not in pbp.columns or "defteam" not in pbp.columns:
+        return {}
+    dropback, _rush = _dropback_and_rush(pbp)
+    faced = pbp[dropback]
+    if len(faced) == 0:
+        return {}
+    out: dict[str, dict[str, float]] = {}
+    sacks = pd.to_numeric(faced["sack"], errors="coerce").fillna(0)
+    for tm, plays in faced.groupby("defteam"):
+        if not tm or len(plays) < _MIN_PHASE_PLAYS:
+            continue
+        out[str(tm)] = {"sack_rate": float(sacks.loc[plays.index].mean())}
     return out
 
 

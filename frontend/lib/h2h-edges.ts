@@ -15,6 +15,7 @@
 
 export const EDGE_EVEN_BELOW = 12;
 export const EDGE_BIG_AT = 25;
+export const EPA_EDGE_MIN = 0.05;
 export const EARLY_SEASON_GAMES = 4;
 export const NOTE_MAX = 5;
 export const HISTOGRAM_BINS = 16;
@@ -37,6 +38,8 @@ type Option = {
   substitute: boolean;
   tooltip: string;
   note: string;
+  epa?: boolean;
+  phase_label?: string;
   metric_label?: string;
 };
 
@@ -47,190 +50,73 @@ type LaneSpec = {
   options: Option[];
 };
 
-const PHASES: { id: string; label: string; lanes: LaneSpec[] }[] = [
+const PHASES: PhaseSpec[] = [
   {
     id: "pass",
     label: "Pass",
+    coming_soon: "Coming soon. Pass defense is its own opponent-adjusted split (dropbacks, including sacks and scrambles), and that split is not in this aggregate yet.",
     lanes: [
-      {
-        id: "epa",
-        metric_label: "EPA / play",
-        options: [
-          opt("adj_off_pass_epa_per_play", "adj_def_pass_epa_per_play", false,
-            "Opponent-adjusted EPA per pass play, as a percentile versus the league this season. Higher is a better unit.", ""),
-          opt("off_pass_epa_per_play", "def_pass_epa_per_play", true,
-            "Raw pass EPA per play for the offense and the defense. Not opponent-adjusted.",
-            "These are raw pass EPA rates, not opponent-adjusted."),
-          opt("off_pass_epa_per_play", "def_epa_per_play", true,
-            "Offense is raw pass EPA. Defense is overall EPA allowed, because pass defense is not split in this aggregate. Neither rate is opponent-adjusted.",
-            "Pass defense is not split in this aggregate, so the defense percentile is overall EPA allowed. Neither rate is opponent-adjusted."),
-        ],
-      },
-      {
-        id: "success",
-        metric_label: "Success rate",
-        missing: "Pass success rate is not in this aggregate.",
-        options: [
-          opt("adj_off_pass_success_rate", "adj_def_pass_success_rate", false,
-            "Opponent-adjusted success rate on pass plays. Higher is a better unit.", ""),
-          opt("off_pass_success_rate", "def_pass_success_rate", true,
-            "Raw pass success rate. Not opponent-adjusted.",
-            "These are raw pass success rates, not opponent-adjusted."),
-        ],
-      },
+      { id: "epa", metric_label: "EPA / play", options: [
+        { ...opt("adj_off_pass_epa_per_play", "adj_def_pass_epa_per_play", false, "Opponent-adjusted EPA per dropback (sacks and scrambles included). Garbage time, win probability outside 10–90%, is excluded. Higher is a better unit.", ""), epa: true },
+      ]},
+      { id: "success", metric_label: "Success rate", options: [
+        opt("adj_off_pass_success_rate", "adj_def_pass_success_rate", false, "Opponent-adjusted success rate on dropbacks. Higher is a better unit.", ""),
+      ]},
     ],
   },
   {
     id: "rush",
     label: "Rush",
+    coming_soon: "Coming soon. Rush defense is its own opponent-adjusted split (scrimmage plays that are not dropbacks), and that split is not in this aggregate yet.",
     lanes: [
-      {
-        id: "epa",
-        metric_label: "EPA / play",
-        options: [
-          opt("adj_off_rush_epa_per_play", "adj_def_rush_epa_per_play", false,
-            "Opponent-adjusted EPA per rush. Higher is a better unit.", ""),
-          opt("off_rush_epa_per_play", "def_rush_epa_per_play", true,
-            "Raw rush EPA per play. Not opponent-adjusted.",
-            "These are raw rush EPA rates, not opponent-adjusted."),
-          opt("off_rush_epa_per_play", "def_epa_per_play", true,
-            "Offense is raw rush EPA. Defense is overall EPA allowed, because rush defense is not split in this aggregate. Neither rate is opponent-adjusted.",
-            "Rush defense is not split in this aggregate, so the defense percentile is overall EPA allowed. Neither rate is opponent-adjusted."),
-        ],
-      },
-      {
-        id: "success",
-        metric_label: "Success rate",
-        missing: "Rush success rate is not in this aggregate.",
-        options: [
-          opt("adj_off_rush_success_rate", "adj_def_rush_success_rate", false,
-            "Opponent-adjusted success rate on rushes. Higher is a better unit.", ""),
-          opt("off_rush_success_rate", "def_rush_success_rate", true,
-            "Raw rush success rate. Not opponent-adjusted.",
-            "These are raw rush success rates, not opponent-adjusted."),
-        ],
-      },
+      { id: "epa", metric_label: "EPA / play", options: [
+        { ...opt("adj_off_rush_epa_per_play", "adj_def_rush_epa_per_play", false, "Opponent-adjusted EPA per rush. Scrambles are dropbacks, not rushes. Garbage time is excluded. Higher is a better unit.", ""), epa: true },
+      ]},
+      { id: "success", metric_label: "Success rate", options: [
+        opt("adj_off_rush_success_rate", "adj_def_rush_success_rate", false, "Opponent-adjusted success rate on rushes. Higher is a better unit.", ""),
+      ]},
     ],
   },
   {
     id: "early",
     label: "Early downs",
     lanes: [
-      {
-        id: "epa",
-        metric_label: "EPA / play",
-        options: [
-          opt("adj_off_early_epa_per_play", "adj_def_early_epa_per_play", false,
-            "Opponent-adjusted EPA on 1st and 2nd down. Higher is a better unit.", ""),
-          opt("off_early_epa_per_play", "def_early_epa_per_play", true,
-            "Raw EPA on 1st and 2nd down. Not opponent-adjusted.",
-            "These are raw early-down EPA rates, not opponent-adjusted."),
-          opt("off_epa_per_play", "def_epa_per_play", true,
-            "Overall EPA per play. Early-down splits are not in this aggregate, and the rates are not opponent-adjusted.",
-            "Early-down splits are not in this aggregate, so this is overall EPA. It is not opponent-adjusted."),
-        ],
-      },
-      {
-        id: "success",
-        metric_label: "Success rate",
-        missing: "Early-down success rate is not in this aggregate.",
-        options: [
-          opt("adj_off_early_success_rate", "adj_def_early_success_rate", false,
-            "Opponent-adjusted success rate on 1st and 2nd down.", ""),
-          opt("off_early_success_rate", "def_early_success_rate", true,
-            "Raw success rate on 1st and 2nd down. Not opponent-adjusted.",
-            "These are raw early-down success rates, not opponent-adjusted."),
-          opt("off_success_rate", "def_success_rate", true,
-            "Overall success rate. Early-down splits are not in this aggregate, and the rates are not opponent-adjusted.",
-            "Early-down splits are not in this aggregate, so this is overall success rate. It is not opponent-adjusted."),
-        ],
-      },
+      { id: "epa", metric_label: "EPA / play", options: [
+        { ...opt("adj_off_early_epa_per_play", "adj_def_early_epa_per_play", false, "Opponent-adjusted EPA on 1st and 2nd down, win probability 10–90%. Higher is a better unit.", ""), epa: true },
+        { ...opt("off_epa_per_play", "def_epa_per_play", false, "EPA per play for the whole offense and the whole defense. This is not a 1st-and-2nd-down split.", ""), epa: true, phase_label: "Overall offense" },
+      ]},
+      { id: "success", metric_label: "Success rate", options: [
+        opt("adj_off_early_success_rate", "adj_def_early_success_rate", false, "Opponent-adjusted success rate on 1st and 2nd down.", ""),
+        { ...opt("off_success_rate", "def_success_rate", false, "Success rate for the whole offense and the whole defense. This is not a 1st-and-2nd-down split.", ""), phase_label: "Overall offense" },
+      ]},
     ],
   },
   {
     id: "late",
-    label: "3rd/4th down",
+    label: "3rd down",
     lanes: [
-      {
-        id: "epa",
-        metric_label: "EPA / play",
-        options: [
-          opt("adj_off_late_epa_per_play", "adj_def_late_epa_per_play", false,
-            "Opponent-adjusted EPA on 3rd and 4th down. Higher is a better unit.", ""),
-          opt("off_late_epa_per_play", "def_late_epa_per_play", true,
-            "Raw EPA on 3rd and 4th down. Not opponent-adjusted.",
-            "These are raw 3rd-and-4th-down EPA rates, not opponent-adjusted."),
-          {
-            ...opt("off_third_down_pct", "def_third_down_pct", true,
-              "3rd-down conversion rate. 4th down is not separated, and this is not EPA.",
-              "This is 3rd-down conversion rate. 4th down is not separated, and it is not EPA."),
-            metric_label: "Conversion rate",
-          },
-        ],
-      },
-      {
-        id: "success",
-        metric_label: "Success rate",
-        missing: "3rd-and-4th-down success rate is not in this aggregate.",
-        options: [
-          opt("adj_off_late_success_rate", "adj_def_late_success_rate", false,
-            "Opponent-adjusted success rate on 3rd and 4th down.", ""),
-          opt("off_late_success_rate", "def_late_success_rate", true,
-            "Raw success rate on 3rd and 4th down. Not opponent-adjusted.",
-            "These are raw 3rd-and-4th-down success rates, not opponent-adjusted."),
-        ],
-      },
+      { id: "conv", metric_label: "3rd-down conv %", options: [
+        opt("off_third_down_pct", "def_third_down_pct", false, "Share of 3rd-down plays that convert. 4th down is not included. Higher is a better unit.", ""),
+      ]},
     ],
   },
   {
     id: "redzone",
     label: "Red zone",
     lanes: [
-      {
-        id: "epa",
-        metric_label: "EPA / play",
-        options: [
-          opt("adj_off_rz_epa_per_play", "adj_def_rz_epa_per_play", false,
-            "Opponent-adjusted EPA inside the opponent 20. Higher is a better unit.", ""),
-          opt("off_rz_epa_per_play", "def_rz_epa_per_play", true,
-            "Raw EPA inside the opponent 20. Not opponent-adjusted.",
-            "These are raw red-zone EPA rates, not opponent-adjusted."),
-          {
-            ...opt("off_red_zone_td_pct", "def_red_zone_td_pct", true,
-              "Red-zone touchdown rate. This is not EPA.",
-              "This is red-zone touchdown rate, not EPA."),
-            metric_label: "TD rate",
-          },
-        ],
-      },
-      {
-        id: "success",
-        metric_label: "Success rate",
-        missing: "Red-zone success rate is not in this aggregate.",
-        options: [
-          opt("adj_off_rz_success_rate", "adj_def_rz_success_rate", false,
-            "Opponent-adjusted success rate inside the opponent 20.", ""),
-          opt("off_rz_success_rate", "def_rz_success_rate", true,
-            "Raw success rate inside the opponent 20. Not opponent-adjusted.",
-            "These are raw red-zone success rates, not opponent-adjusted."),
-        ],
-      },
+      { id: "td", metric_label: "TD rate per trip", options: [
+        opt("off_red_zone_td_pct", "def_red_zone_td_pct", false, "Touchdowns per red-zone trip. A trip is one drive with a play inside the opponent 20, counted once.", ""),
+      ]},
     ],
   },
   {
     id: "explosive",
     label: "Explosives",
+    coming_soon: "Coming soon. The explosive rate counts rushes of 10 or more yards and dropbacks of 20 or more, and that rate is not in this aggregate yet.",
     lanes: [
-      {
-        id: "rate",
-        metric_label: "20+ yard rate",
-        missing: "Explosive play rate is not in this aggregate.",
-        options: [
-          opt("off_explosive_play_rate", "def_explosive_play_rate", true,
-            "Share of plays that gain 20 or more yards. Not opponent-adjusted EPA.",
-            "This is explosive play rate on gains of 20 or more yards, not opponent-adjusted EPA."),
-        ],
-      },
+      { id: "rate", metric_label: "Explosive rate", options: [
+        opt("off_explosive_split_rate", "def_explosive_split_rate", false, "Rushes of 10 or more yards and dropbacks of 20 or more, as one rate. Offense and defense use the same thresholds.", ""),
+      ]},
     ],
   },
 ];
@@ -243,7 +129,22 @@ type StyleOption = {
   note: string;
 };
 
-const STYLE: { id: string; label: string; missing: string; options: StyleOption[] }[] = [
+type StyleSlot = {
+  id: string;
+  label: string;
+  missing: string;
+  hide_if_missing?: boolean;
+  options: StyleOption[];
+};
+
+type PhaseSpec = {
+  id: string;
+  label: string;
+  coming_soon?: string;
+  lanes: LaneSpec[];
+};
+
+const STYLE: StyleSlot[] = [
   {
     id: "neutral_pass",
     label: "Neutral pass rate",
@@ -252,43 +153,35 @@ const STYLE: { id: string; label: string; missing: string; options: StyleOption[
       "Pass rate on 1st down in close games (win probability 20–80%, quarters 1–3). The percentile is versus the league, not a quality grade.", "")],
   },
   {
-    id: "pace",
-    label: "Pace",
-    missing: "Pace is not in this aggregate.",
-    options: [
-      styleOpt("off_neutral_sec_per_play", "seconds", false,
-        "Seconds between snaps in neutral situations. The percentile treats a faster pace as higher.", ""),
-      styleOpt("off_plays_per_game", "num1", true,
-        "Plays per game. Seconds per snap is not in this aggregate.",
-        "Seconds per snap is not in this aggregate, so pace is plays per game."),
-    ],
+    id: "volume",
+    label: "Volume",
+    missing: "Offensive plays per game are not in this aggregate.",
+    options: [styleOpt("off_plays_per_game", "num1", false,
+      "Offensive plays per game. This is volume, not seconds between snaps.", "")],
   },
   {
     id: "fourth",
     label: "4th-down go rate",
-    missing: "4th-down go rate is not in the stored aggregate.",
+    hide_if_missing: true,
+    missing: "",
     options: [styleOpt("fourth_down_go_rate", "pct", false,
-      "Share of 4th downs they play (pass or run) instead of punting or kicking. The percentile is how often they go, not whether it works.", "")],
+      "Share of 4th-and-1-to-4 snaps between the opponent 45 and the opponent 25, when not trailing by more than 16, that are a pass or a run.", "")],
   },
   {
     id: "explosive",
     label: "Explosive play rate",
-    missing: "Explosive play rate is not in this aggregate.",
-    options: [styleOpt("off_explosive_play_rate", "pct", false,
-      "Share of offensive plays that gain 20 or more yards.", "")],
+    hide_if_missing: true,
+    missing: "",
+    options: [styleOpt("off_explosive_split_rate", "pct", false,
+      "Rushes of 10 or more yards and dropbacks of 20 or more, as one rate.", "")],
   },
   {
-    id: "pressure",
-    label: "Pressure",
-    missing: "Pressure rate is not in this aggregate.",
-    options: [
-      styleOpt("pressure_rate", "pct", true,
-        "Quarterback-hit rate on pass plays faced, including sacks. Havoc rate (tackles for loss, forced fumbles, interceptions) is not a separate metric in this feed.",
-        "Havoc rate is not in this feed, so pressure is the quarterback-hit rate on pass plays faced."),
-      styleOpt("sacks_per_game", "num2", true,
-        "Sacks per game. Pressure rate and havoc rate are not in this aggregate.",
-        "Pressure rate and havoc rate are not in this aggregate, so this is sacks per game."),
-    ],
+    id: "sack",
+    label: "Sack rate",
+    hide_if_missing: true,
+    missing: "",
+    options: [styleOpt("sack_rate", "pct", false,
+      "Sacks per dropback faced, including scrambles in the denominator.", "")],
   },
 ];
 
@@ -372,15 +265,46 @@ export type UnitPhase = {
   label: string;
   lanes: UnitLane[];
   missing: string[];
+  coming_soon: string | null;
 };
 
 export type UnitEdges = {
   team_a: string;
   team_b: string;
   profile_season: number | null;
-  thresholds: { even_below: number; big_at: number };
+  thresholds: { even_below: number; big_at: number; epa_min: number; early_games: number };
   phases: UnitPhase[];
 };
+
+function gamesPlayed(profile: Profile | null | undefined): number | null {
+  const rec = profile?.record;
+  if (!rec) return null;
+  if (rec.wins == null && rec.losses == null && rec.ties == null) return null;
+  return (rec.wins ?? 0) + (rec.losses ?? 0) + (rec.ties ?? 0);
+}
+
+export function finalizeLabel(
+  gap: number | null,
+  offValue: number | null,
+  defValue: number | null,
+  epa: boolean,
+  gamesA: number | null,
+  gamesB: number | null,
+): { label: EdgeLabel; favored: FavoredSide } | null {
+  const base = labelForGap(gap);
+  if (base == null || gap == null) return null;
+  let label = base;
+  if (label !== "Even" && epa) {
+    if (offValue == null || defValue == null || Math.abs(offValue - defValue) < EPA_EDGE_MIN) {
+      label = "Even";
+    }
+  }
+  const early = (typeof gamesA === "number" && gamesA < EARLY_SEASON_GAMES)
+    || (typeof gamesB === "number" && gamesB < EARLY_SEASON_GAMES);
+  if (label === "Big edge" && early) label = "Edge";
+  const favored: FavoredSide = label === "Even" ? "even" : gap > 0 ? "offense" : "defense";
+  return { label, favored };
+}
 
 function sideMatchup(
   offense: string,
@@ -388,14 +312,17 @@ function sideMatchup(
   offProfile: Profile | null | undefined,
   defProfile: Profile | null | undefined,
   option: Option,
+  gamesA: number | null,
+  gamesB: number | null,
 ): SideMatchup | null {
   const offPct = pctOf(offProfile, option.off);
   const defPct = pctOf(defProfile, option.def);
   if (offPct == null || defPct == null) return null;
+  const offValue = valueOf(offProfile, option.off);
+  const defValue = valueOf(defProfile, option.def);
   const gap = offPct - defPct;
-  const label = labelForGap(gap);
-  const favored = favoredSide(gap);
-  if (!label || !favored) return null;
+  const decided = finalizeLabel(gap, offValue, defValue, Boolean(option.epa), gamesA, gamesB);
+  if (!decided) return null;
   return {
     offense,
     defense,
@@ -404,9 +331,9 @@ function sideMatchup(
     offense_percentile: round1(offPct),
     defense_percentile: round1(defPct),
     gap: round1(gap),
-    label,
-    favored,
-    favored_team: favored === "offense" ? offense : favored === "defense" ? defense : null,
+    label: decided.label,
+    favored: decided.favored,
+    favored_team: decided.favored === "offense" ? offense : decided.favored === "defense" ? defense : null,
   };
 }
 
@@ -420,14 +347,20 @@ export function buildUnitEdges(
   teamA: string,
   teamB: string,
 ): UnitEdges {
+  const gamesA = gamesPlayed(profileA);
+  const gamesB = gamesPlayed(profileB);
+  const sharedDefense = new Set(["def_epa_per_play", "def_success_rate"]);
   const phases: UnitPhase[] = PHASES.map((phase) => {
     const lanes: UnitLane[] = [];
     const missing: string[] = [];
+    let usedPrimary = false;
+    let usedFallback = false;
     for (const lane of phase.lanes) {
       let chosen: { option: Option; a: SideMatchup; b: SideMatchup } | null = null;
       for (const option of lane.options) {
-        const a = sideMatchup(teamA, teamB, profileA, profileB, option);
-        const b = sideMatchup(teamB, teamA, profileB, profileA, option);
+        if ((phase.id === "pass" || phase.id === "rush") && sharedDefense.has(option.def)) continue;
+        const a = sideMatchup(teamA, teamB, profileA, profileB, option, gamesA, gamesB);
+        const b = sideMatchup(teamB, teamA, profileB, profileA, option, gamesA, gamesB);
         if (!a || !b) continue;
         chosen = { option, a, b };
         break;
@@ -436,6 +369,8 @@ export function buildUnitEdges(
         if (lane.missing) missing.push(lane.missing);
         continue;
       }
+      if (chosen.option.phase_label) usedFallback = true;
+      else usedPrimary = true;
       lanes.push({
         id: lane.id,
         metric_label: chosen.option.metric_label ?? lane.metric_label,
@@ -446,13 +381,25 @@ export function buildUnitEdges(
         b: chosen.b,
       });
     }
-    return { id: phase.id, label: phase.label, lanes, missing };
+    const label = usedPrimary ? phase.label : usedFallback ? "Overall offense" : phase.label;
+    return {
+      id: phase.id,
+      label,
+      lanes,
+      missing: lanes.length === 0 && phase.coming_soon ? [] : missing,
+      coming_soon: lanes.length === 0 ? phase.coming_soon ?? null : null,
+    };
   });
   return {
     team_a: teamA,
     team_b: teamB,
     profile_season: profileA?.season ?? profileB?.season ?? null,
-    thresholds: { even_below: EDGE_EVEN_BELOW, big_at: EDGE_BIG_AT },
+    thresholds: {
+      even_below: EDGE_EVEN_BELOW,
+      big_at: EDGE_BIG_AT,
+      epa_min: EPA_EDGE_MIN,
+      early_games: EARLY_SEASON_GAMES,
+    },
     phases,
   };
 }
@@ -553,12 +500,14 @@ export type StyleItem = {
 export type StyleFingerprint = { team: string; items: StyleItem[] };
 
 function styleTeam(profile: Profile | null | undefined, team: string): StyleFingerprint {
-  const items: StyleItem[] = STYLE.map((slot) => {
+  const items: StyleItem[] = [];
+  for (const slot of STYLE) {
+    let chosen: StyleItem | null = null;
     for (const option of slot.options) {
       const percentile = pctOf(profile, option.key);
       const value = valueOf(profile, option.key);
       if (percentile == null && value == null) continue;
-      return {
+      chosen = {
         id: slot.id,
         label: slot.label,
         metric: option.key,
@@ -569,19 +518,24 @@ function styleTeam(profile: Profile | null | undefined, team: string): StyleFing
         tooltip: option.tooltip,
         note: option.note,
       };
+      break;
     }
-    return {
-      id: slot.id,
-      label: slot.label,
-      metric: null,
-      value: null,
-      display: "—",
-      percentile: null,
-      substitute: true,
-      tooltip: slot.missing,
-      note: slot.missing,
-    };
-  });
+    if (!chosen) {
+      if (slot.hide_if_missing) continue;
+      chosen = {
+        id: slot.id,
+        label: slot.label,
+        metric: null,
+        value: null,
+        display: "—",
+        percentile: null,
+        substitute: true,
+        tooltip: slot.missing,
+        note: slot.missing,
+      };
+    }
+    items.push(chosen);
+  }
   return { team, items };
 }
 

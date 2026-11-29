@@ -444,11 +444,6 @@ export type H2HMatchup = {
       market_home_win_prob?: number | null;
       books?: number;
     };
-    market_delta?: {
-      spread?: number | null;
-      total?: number | null;
-      home_win_prob?: number | null;
-    };
   } | null;
   decision_metrics?: Array<{
     key: string;

@@ -99,6 +99,46 @@ def test_more_shrinkage_with_higher_lambda():
     assert abs(off_hi["AAA"]) < abs(off_lo["AAA"])
 
 
+def test_simple_adjustment_credits_the_harder_schedule_and_keeps_scrambles_as_passes():
+    rows = []
+    def add(off, deff, epa, n, play_type="pass", scramble=0, down=1):
+        for i in range(n):
+            rows.append({
+                "posteam": off, "defteam": deff, "play_type": play_type,
+                "qb_scramble": scramble, "epa": epa, "success": 1.0 if epa > 0 else 0.0,
+                "wp": 0.5, "down": down, "sack": 0, "yards_gained": 5,
+            })
+    # AAA and CCC both average 0.00, but CCC faced the stingier defense.
+    add("AAA", "LEAK", 0.00, 20)
+    add("FILL", "LEAK", 0.40, 20)
+    add("CCC", "STONE", 0.00, 20)
+    add("FILL", "STONE", -0.20, 20)
+    # A scramble is a dropback, not a rush, even though it is typed as a run.
+    add("AAA", "LEAK", 0.50, 5, play_type="run", scramble=1)
+    add("AAA", "LEAK", -0.10, 20, play_type="run", scramble=0)
+    pbp = pd.DataFrame(rows)
+    out = epa_adjust_service.simple_phase_metrics(pbp)
+    assert out["CCC"]["adj_off_pass_epa_per_play"] > out["AAA"]["adj_off_pass_epa_per_play"]
+    assert "adj_def_pass_epa_per_play" in out["LEAK"]
+    assert "adj_off_early_epa_per_play" in out["AAA"]
+    assert "adj_off_rush_epa_per_play" in out["AAA"]
+    # Garbage time is excluded.
+    blowout = pd.DataFrame([{
+        "posteam": "AAA", "defteam": "LEAK", "play_type": "pass", "qb_scramble": 0,
+        "epa": 5.0, "success": 1.0, "wp": 0.99, "down": 1,
+    }])
+    assert epa_adjust_service.simple_phase_metrics(pd.concat([pbp, blowout], ignore_index=True))[
+        "CCC"
+    ]["adj_off_pass_epa_per_play"] == pytest.approx(out["CCC"]["adj_off_pass_epa_per_play"])
+    split = epa_adjust_service.explosive_split_rates(pbp)
+    assert "off_explosive_split_rate" in split["AAA"]
+    sacks = pbp.copy()
+    sacks.loc[sacks["play_type"].eq("pass"), "sack"] = 0
+    sacks.loc[sacks.index[:4], "sack"] = 1
+    rates = epa_adjust_service.sack_rates(sacks)
+    assert rates["LEAK"]["sack_rate"] > 0
+
+
 def test_phase_adjustment_ranks_the_same_offense():
     pbp = _synthetic_pbp(OFF, DEF)
     pbp["down"] = (pbp.index % 4) + 1

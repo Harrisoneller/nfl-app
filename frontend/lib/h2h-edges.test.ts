@@ -41,13 +41,13 @@ test("gap thresholds match the documented constants", () => {
 
 test("notes use the biggest gaps and name the substitute", () => {
   const edges = buildUnitEdges(
-    { season: 2025, metrics: { off_pass_epa_per_play: card(90, 0.16), def_epa_per_play: card(80, 0.01) } },
-    { season: 2025, metrics: { off_pass_epa_per_play: card(40, 0.02), def_epa_per_play: card(20, 0.1) } },
+    { season: 2025, record: { wins: 10, losses: 6 }, metrics: { adj_off_pass_epa_per_play: card(90, 0.2), adj_def_pass_epa_per_play: card(80, -0.05) } },
+    { season: 2025, record: { wins: 11, losses: 6 }, metrics: { adj_off_pass_epa_per_play: card(40, 0.02), adj_def_pass_epa_per_play: card(20, 0.12) } },
     "DAL",
     "PHI",
   );
   const lane = edges.phases[0].lanes[0];
-  assert.equal(lane.substitute, true);
+  assert.equal(lane.substitute, false);
   assert.equal(lane.a.gap, 70);
   assert.equal(lane.a.label, "Big edge");
   assert.equal(lane.b.favored_team, "DAL");
@@ -67,7 +67,7 @@ test("notes use the biggest gaps and name the substitute", () => {
   ]);
   assert.match(notes[0], /^DAL has a big edge in Pass EPA \/ play against PHI's defense:/);
   assert.match(notes[0], /90th offense versus 20th defense/);
-  assert.match(notes[0], /Pass defense is not split/);
+  assert.equal(notes[0].includes("overall EPA allowed"), false);
   const blob = notes.join(" ").toLowerCase();
   for (const banned of ["sasser", "cover", "over/under", "market edge", "vs market"]) {
     assert.equal(blob.includes(banned), false, banned);
@@ -94,7 +94,7 @@ test("note generator caps at five", () => {
   }
   const notes = matchupNotes(buildUnitEdges({ season: 2025, metrics: a }, { season: 2025, metrics: b }, "DAL", "PHI"));
   assert.equal(notes.length, NOTE_MAX);
-  assert.match(notes[0], /^DAL has a big edge in 3rd\/4th down Conversion rate/);
+  assert.match(notes[0], /^DAL has a big edge in 3rd down 3rd-down conv %/);
   assert.match(notes[0], /95th/);
 });
 
@@ -154,13 +154,12 @@ test("early sample badge uses games played", () => {
   assert.equal(full.early, false);
 });
 
-test("style fingerprint labels substitutes", () => {
+test("style fingerprint is volume and hides missing chips", () => {
   const style = buildStyle(
     { metrics: {
       pass_rate_neutral: card(73.4, 0.483),
       off_plays_per_game: card(95.3, 64.8824),
-      off_explosive_play_rate: card(70.3, 0.0626),
-      sacks_per_game: card(29.7, 2.0588),
+      sack_rate: card(80, 0.07),
     } },
     { metrics: {} },
     "DAL",
@@ -168,12 +167,31 @@ test("style fingerprint labels substitutes", () => {
   );
   const byId = Object.fromEntries(style.a.items.map((item) => [item.id, item]));
   assert.equal(byId.neutral_pass.display, "48.3%");
-  assert.equal(byId.neutral_pass.substitute, false);
-  assert.equal(byId.pace.metric, "off_plays_per_game");
-  assert.match(byId.pace.note, /plays per game/);
-  assert.equal(byId.fourth.display, "—");
-  assert.match(byId.fourth.note, /not in the stored aggregate/);
-  assert.equal(byId.pressure.metric, "sacks_per_game");
-  assert.match(byId.pressure.note, /sacks per game/);
-  assert.equal(byId.explosive.display, "6.3%");
+  assert.equal(byId.volume.label, "Volume");
+  assert.equal(byId.volume.display, "64.9");
+  assert.equal(byId.fourth, undefined);
+  assert.equal(byId.sack.label, "Sack rate");
+  assert.equal(byId.sack.display, "7.0%");
+  assert.equal(style.b.items.some((item) => item.id === "fourth" || item.id === "sack"), false);
+});
+
+test("pass and rush stay coming soon instead of sharing one defense", () => {
+  const profile = {
+    season: 2025,
+    record: { wins: 8, losses: 8 },
+    metrics: {
+      off_pass_epa_per_play: card(90, 0.2),
+      off_rush_epa_per_play: card(40, 0),
+      def_epa_per_play: card(10, 0.1),
+      off_epa_per_play: card(70, 0.08),
+      off_success_rate: card(60, 0.44),
+      def_success_rate: card(40, 0.45),
+    },
+  };
+  const edges = buildUnitEdges(profile, profile, "DAL", "PHI");
+  const byId = Object.fromEntries(edges.phases.map((phase) => [phase.id, phase]));
+  assert.equal(byId.pass.lanes.length, 0);
+  assert.match(byId.pass.coming_soon ?? "", /^Coming soon/);
+  assert.equal(byId.rush.lanes.length, 0);
+  assert.equal(byId.early.label, "Overall offense");
 });

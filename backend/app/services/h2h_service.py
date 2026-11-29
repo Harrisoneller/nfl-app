@@ -23,7 +23,7 @@ from ..models.game import Game
 from ..utils.seasons import current_or_upcoming_season, latest_completed_season
 from ..utils.teams import canonical_team
 from . import analytics_service, artifact_cache, betting_service, elo_service, predictions_service
-from .h2h_matchup import assemble_market_lines, present_h2h
+from .h2h_matchup import assemble_market_lines, present_h2h, sanitize_h2h_payload
 
 log = get_logger(__name__)
 _nfl = NflDataPyAdapter()
@@ -73,11 +73,15 @@ async def head_to_head(
     # backstop on top of the version key (covers schedule corrections etc.).
     is_completed = season < current_or_upcoming_season()
     ttl = None if is_completed else ACTIVE_TTL
-    key = f"{a}:{b}:{season}:v{final_count}"
+    # Profile season matches _compute_head_to_head. Including the aggregate
+    # revision means a worker materialize changes this key on its own.
+    profile_season = season - 1 if season > latest_completed_season() else season
+    agg_rev = await analytics_service._aggregate_revision(profile_season)
+    key = f"{a}:{b}:{season}:v{final_count}:agg{agg_rev}"
     cache_args = dict(
         kind="h2h",
         key=key,
-        compute=lambda: _compute_head_to_head(db, a, b, season),
+        compute=lambda: _store_head_to_head(db, a, b, season),
         ttl_seconds=ttl,
         l1_ttl_seconds=L1_TTL,
     )
@@ -153,11 +157,26 @@ def _latest_cached_h2h(a: str, b: str, season: int) -> dict[str, Any] | None:
         return None
 
 
+async def _store_head_to_head(db: Session, a: str, b: str, season: int) -> Any:
+    """What the artifact store keeps.
+
+    Forbidden market fields are removed before the write, so the nightly
+    prewarm persists a stripped payload. ``head_to_head`` still runs
+    ``present_h2h`` on every read, including a stale cache row from before
+    this strip.
+    """
+    payload = await _compute_head_to_head(db, a, b, season)
+    if isinstance(payload, dict):
+        return sanitize_h2h_payload(payload)
+    return payload
+
+
 def _finish(payload: Any) -> Any:
     """Attach unit edges on the way out and drop market-edge fields.
 
     Enrichment is pure, so a warm cache hit stays a cache hit. Old payloads
-    that still carry a model-versus-market block lose it here.
+    that still carry a model-versus-market block lose it here. The router
+    and the prewarm job are the only callers, and both go through here.
     """
     try:
         return present_h2h(payload)

@@ -38,7 +38,9 @@ from typing import Any
 EDGE_EVEN_BELOW = 12.0
 # |gap| at or above this is Big edge. Between the two constants is Edge.
 EDGE_BIG_AT = 25.0
-# Fewer played games than this and the profile is an early-season sample.
+# An Edge or Big edge on an EPA lane also needs this much EPA/play between units.
+EPA_EDGE_MIN = 0.05
+# Fewer played games than this and a Big edge is capped at Edge.
 EARLY_SEASON_GAMES = 4
 NOTE_MAX = 5
 
@@ -70,6 +72,11 @@ _PHASES: list[dict[str, Any]] = [
     {
         "id": "pass",
         "label": "Pass",
+        "coming_soon": (
+            "Coming soon. Pass defense is its own opponent-adjusted split "
+            "(dropbacks, including sacks and scrambles), and that split is not "
+            "in this aggregate yet."
+        ),
         "lanes": [
             {
                 "id": "epa",
@@ -78,60 +85,31 @@ _PHASES: list[dict[str, Any]] = [
                     {
                         "off": "adj_off_pass_epa_per_play",
                         "def": "adj_def_pass_epa_per_play",
+                        "epa": True,
                         "substitute": False,
                         "tooltip": (
-                            "Opponent-adjusted EPA per pass play, as a percentile "
-                            "versus the league this season. Higher is a better unit."
+                            "Opponent-adjusted EPA per dropback (sacks and scrambles "
+                            "included). Garbage time, win probability outside 10–90%, "
+                            "is excluded. Higher is a better unit."
                         ),
                         "note": "",
-                    },
-                    {
-                        "off": "off_pass_epa_per_play",
-                        "def": "def_pass_epa_per_play",
-                        "substitute": True,
-                        "tooltip": (
-                            "Raw pass EPA per play for the offense and the defense. "
-                            "Not opponent-adjusted."
-                        ),
-                        "note": "These are raw pass EPA rates, not opponent-adjusted.",
-                    },
-                    {
-                        "off": "off_pass_epa_per_play",
-                        "def": "def_epa_per_play",
-                        "substitute": True,
-                        "tooltip": (
-                            "Offense is raw pass EPA. Defense is overall EPA allowed, "
-                            "because pass defense is not split in this aggregate. "
-                            "Neither rate is opponent-adjusted."
-                        ),
-                        "note": (
-                            "Pass defense is not split in this aggregate, so the defense "
-                            "percentile is overall EPA allowed. Neither rate is opponent-adjusted."
-                        ),
                     },
                 ],
             },
             {
                 "id": "success",
                 "metric_label": "Success rate",
-                "missing": "Pass success rate is not in this aggregate.",
                 "options": [
                     {
                         "off": "adj_off_pass_success_rate",
                         "def": "adj_def_pass_success_rate",
+                        "epa": False,
                         "substitute": False,
                         "tooltip": (
-                            "Opponent-adjusted success rate on pass plays. "
+                            "Opponent-adjusted success rate on dropbacks. "
                             "Higher is a better unit."
                         ),
                         "note": "",
-                    },
-                    {
-                        "off": "off_pass_success_rate",
-                        "def": "def_pass_success_rate",
-                        "substitute": True,
-                        "tooltip": "Raw pass success rate. Not opponent-adjusted.",
-                        "note": "These are raw pass success rates, not opponent-adjusted.",
                     },
                 ],
             },
@@ -140,6 +118,11 @@ _PHASES: list[dict[str, Any]] = [
     {
         "id": "rush",
         "label": "Rush",
+        "coming_soon": (
+            "Coming soon. Rush defense is its own opponent-adjusted split "
+            "(scrimmage plays that are not dropbacks), and that split is not "
+            "in this aggregate yet."
+        ),
         "lanes": [
             {
                 "id": "epa",
@@ -148,53 +131,27 @@ _PHASES: list[dict[str, Any]] = [
                     {
                         "off": "adj_off_rush_epa_per_play",
                         "def": "adj_def_rush_epa_per_play",
+                        "epa": True,
                         "substitute": False,
                         "tooltip": (
-                            "Opponent-adjusted EPA per rush. Higher is a better unit."
+                            "Opponent-adjusted EPA per rush. Scrambles are dropbacks, "
+                            "not rushes. Garbage time is excluded. Higher is a better unit."
                         ),
                         "note": "",
-                    },
-                    {
-                        "off": "off_rush_epa_per_play",
-                        "def": "def_rush_epa_per_play",
-                        "substitute": True,
-                        "tooltip": "Raw rush EPA per play. Not opponent-adjusted.",
-                        "note": "These are raw rush EPA rates, not opponent-adjusted.",
-                    },
-                    {
-                        "off": "off_rush_epa_per_play",
-                        "def": "def_epa_per_play",
-                        "substitute": True,
-                        "tooltip": (
-                            "Offense is raw rush EPA. Defense is overall EPA allowed, "
-                            "because rush defense is not split in this aggregate. "
-                            "Neither rate is opponent-adjusted."
-                        ),
-                        "note": (
-                            "Rush defense is not split in this aggregate, so the defense "
-                            "percentile is overall EPA allowed. Neither rate is opponent-adjusted."
-                        ),
                     },
                 ],
             },
             {
                 "id": "success",
                 "metric_label": "Success rate",
-                "missing": "Rush success rate is not in this aggregate.",
                 "options": [
                     {
                         "off": "adj_off_rush_success_rate",
                         "def": "adj_def_rush_success_rate",
+                        "epa": False,
                         "substitute": False,
                         "tooltip": "Opponent-adjusted success rate on rushes. Higher is a better unit.",
                         "note": "",
-                    },
-                    {
-                        "off": "off_rush_success_rate",
-                        "def": "def_rush_success_rate",
-                        "substitute": True,
-                        "tooltip": "Raw rush success rate. Not opponent-adjusted.",
-                        "note": "These are raw rush success rates, not opponent-adjusted.",
                     },
                 ],
             },
@@ -211,6 +168,7 @@ _PHASES: list[dict[str, Any]] = [
                     {
                         "off": "adj_off_early_epa_per_play",
                         "def": "adj_def_early_epa_per_play",
+                        "epa": True,
                         "substitute": False,
                         "tooltip": (
                             "Opponent-adjusted EPA on 1st and 2nd down. "
@@ -219,24 +177,16 @@ _PHASES: list[dict[str, Any]] = [
                         "note": "",
                     },
                     {
-                        "off": "off_early_epa_per_play",
-                        "def": "def_early_epa_per_play",
-                        "substitute": True,
-                        "tooltip": "Raw EPA on 1st and 2nd down. Not opponent-adjusted.",
-                        "note": "These are raw early-down EPA rates, not opponent-adjusted.",
-                    },
-                    {
                         "off": "off_epa_per_play",
                         "def": "def_epa_per_play",
-                        "substitute": True,
+                        "epa": True,
+                        "phase_label": "Overall offense",
+                        "substitute": False,
                         "tooltip": (
-                            "Overall EPA per play. Early-down splits are not in this "
-                            "aggregate, and the rates are not opponent-adjusted."
+                            "EPA per play for the whole offense and the whole defense. "
+                            "This is not a 1st-and-2nd-down split."
                         ),
-                        "note": (
-                            "Early-down splits are not in this aggregate, so this is "
-                            "overall EPA. It is not opponent-adjusted."
-                        ),
+                        "note": "",
                     },
                 ],
             },
@@ -248,29 +198,22 @@ _PHASES: list[dict[str, Any]] = [
                     {
                         "off": "adj_off_early_success_rate",
                         "def": "adj_def_early_success_rate",
+                        "epa": False,
                         "substitute": False,
                         "tooltip": "Opponent-adjusted success rate on 1st and 2nd down.",
                         "note": "",
                     },
                     {
-                        "off": "off_early_success_rate",
-                        "def": "def_early_success_rate",
-                        "substitute": True,
-                        "tooltip": "Raw success rate on 1st and 2nd down. Not opponent-adjusted.",
-                        "note": "These are raw early-down success rates, not opponent-adjusted.",
-                    },
-                    {
                         "off": "off_success_rate",
                         "def": "def_success_rate",
-                        "substitute": True,
+                        "epa": False,
+                        "phase_label": "Overall offense",
+                        "substitute": False,
                         "tooltip": (
-                            "Overall success rate. Early-down splits are not in this "
-                            "aggregate, and the rates are not opponent-adjusted."
+                            "Success rate for the whole offense and the whole defense. "
+                            "This is not a 1st-and-2nd-down split."
                         ),
-                        "note": (
-                            "Early-down splits are not in this aggregate, so this is "
-                            "overall success rate. It is not opponent-adjusted."
-                        ),
+                        "note": "",
                     },
                 ],
             },
@@ -278,63 +221,22 @@ _PHASES: list[dict[str, Any]] = [
     },
     {
         "id": "late",
-        "label": "3rd/4th down",
+        "label": "3rd down",
         "lanes": [
             {
-                "id": "epa",
-                "metric_label": "EPA / play",
+                "id": "conv",
+                "metric_label": "3rd-down conv %",
                 "options": [
-                    {
-                        "off": "adj_off_late_epa_per_play",
-                        "def": "adj_def_late_epa_per_play",
-                        "substitute": False,
-                        "tooltip": (
-                            "Opponent-adjusted EPA on 3rd and 4th down. "
-                            "Higher is a better unit."
-                        ),
-                        "note": "",
-                    },
-                    {
-                        "off": "off_late_epa_per_play",
-                        "def": "def_late_epa_per_play",
-                        "substitute": True,
-                        "tooltip": "Raw EPA on 3rd and 4th down. Not opponent-adjusted.",
-                        "note": "These are raw 3rd-and-4th-down EPA rates, not opponent-adjusted.",
-                    },
                     {
                         "off": "off_third_down_pct",
                         "def": "def_third_down_pct",
-                        "substitute": True,
-                        "tooltip": (
-                            "3rd-down conversion rate. 4th down is not separated, "
-                            "and this is not EPA."
-                        ),
-                        "note": (
-                            "This is 3rd-down conversion rate. 4th down is not "
-                            "separated, and it is not EPA."
-                        ),
-                        "metric_label": "Conversion rate",
-                    },
-                ],
-            },
-            {
-                "id": "success",
-                "metric_label": "Success rate",
-                "missing": "3rd-and-4th-down success rate is not in this aggregate.",
-                "options": [
-                    {
-                        "off": "adj_off_late_success_rate",
-                        "def": "adj_def_late_success_rate",
+                        "epa": False,
                         "substitute": False,
-                        "tooltip": "Opponent-adjusted success rate on 3rd and 4th down.",
+                        "tooltip": (
+                            "Share of 3rd-down plays that convert. 4th down is not "
+                            "included. Higher is a better unit."
+                        ),
                         "note": "",
-                    },
-                    {
-                        "off": "off_late_success_rate",
-                        "def": "def_late_success_rate",
-                        "substitute": True,
-                        "tooltip": "Raw success rate on 3rd and 4th down. Not opponent-adjusted.",
-                        "note": "These are raw 3rd-and-4th-down success rates, not opponent-adjusted.",
                     },
                 ],
             },
@@ -345,54 +247,19 @@ _PHASES: list[dict[str, Any]] = [
         "label": "Red zone",
         "lanes": [
             {
-                "id": "epa",
-                "metric_label": "EPA / play",
+                "id": "td",
+                "metric_label": "TD rate per trip",
                 "options": [
-                    {
-                        "off": "adj_off_rz_epa_per_play",
-                        "def": "adj_def_rz_epa_per_play",
-                        "substitute": False,
-                        "tooltip": (
-                            "Opponent-adjusted EPA inside the opponent 20. "
-                            "Higher is a better unit."
-                        ),
-                        "note": "",
-                    },
-                    {
-                        "off": "off_rz_epa_per_play",
-                        "def": "def_rz_epa_per_play",
-                        "substitute": True,
-                        "tooltip": "Raw EPA inside the opponent 20. Not opponent-adjusted.",
-                        "note": "These are raw red-zone EPA rates, not opponent-adjusted.",
-                    },
                     {
                         "off": "off_red_zone_td_pct",
                         "def": "def_red_zone_td_pct",
-                        "substitute": True,
-                        "tooltip": "Red-zone touchdown rate. This is not EPA.",
-                        "note": "This is red-zone touchdown rate, not EPA.",
-                        "metric_label": "TD rate",
-                    },
-                ],
-            },
-            {
-                "id": "success",
-                "metric_label": "Success rate",
-                "missing": "Red-zone success rate is not in this aggregate.",
-                "options": [
-                    {
-                        "off": "adj_off_rz_success_rate",
-                        "def": "adj_def_rz_success_rate",
+                        "epa": False,
                         "substitute": False,
-                        "tooltip": "Opponent-adjusted success rate inside the opponent 20.",
+                        "tooltip": (
+                            "Touchdowns per red-zone trip. A trip is one drive with a "
+                            "play inside the opponent 20, counted once."
+                        ),
                         "note": "",
-                    },
-                    {
-                        "off": "off_rz_success_rate",
-                        "def": "def_rz_success_rate",
-                        "substitute": True,
-                        "tooltip": "Raw success rate inside the opponent 20. Not opponent-adjusted.",
-                        "note": "These are raw red-zone success rates, not opponent-adjusted.",
                     },
                 ],
             },
@@ -401,24 +268,25 @@ _PHASES: list[dict[str, Any]] = [
     {
         "id": "explosive",
         "label": "Explosives",
+        "coming_soon": (
+            "Coming soon. The explosive rate counts rushes of 10 or more yards "
+            "and dropbacks of 20 or more, and that rate is not in this aggregate yet."
+        ),
         "lanes": [
             {
                 "id": "rate",
-                "metric_label": "20+ yard rate",
-                "missing": "Explosive play rate is not in this aggregate.",
+                "metric_label": "Explosive rate",
                 "options": [
                     {
-                        "off": "off_explosive_play_rate",
-                        "def": "def_explosive_play_rate",
-                        "substitute": True,
+                        "off": "off_explosive_split_rate",
+                        "def": "def_explosive_split_rate",
+                        "epa": False,
+                        "substitute": False,
                         "tooltip": (
-                            "Share of plays that gain 20 or more yards. "
-                            "Not opponent-adjusted EPA."
+                            "Rushes of 10 or more yards and dropbacks of 20 or more, "
+                            "as one rate. Offense and defense use the same thresholds."
                         ),
-                        "note": (
-                            "This is explosive play rate on gains of 20 or more yards, "
-                            "not opponent-adjusted EPA."
-                        ),
+                        "note": "",
                     },
                 ],
             },
@@ -446,41 +314,34 @@ _STYLE: list[dict[str, Any]] = [
         ],
     },
     {
-        "id": "pace",
-        "label": "Pace",
-        "missing": "Pace is not in this aggregate.",
+        "id": "volume",
+        "label": "Volume",
+        "hide_if_missing": False,
+        "missing": "Offensive plays per game are not in this aggregate.",
         "options": [
-            {
-                "key": "off_neutral_sec_per_play",
-                "fmt": "seconds",
-                "substitute": False,
-                "tooltip": (
-                    "Seconds between snaps in neutral situations. "
-                    "The percentile treats a faster pace as higher."
-                ),
-                "note": "",
-            },
             {
                 "key": "off_plays_per_game",
                 "fmt": "num1",
-                "substitute": True,
-                "tooltip": "Plays per game. Seconds per snap is not in this aggregate.",
-                "note": "Seconds per snap is not in this aggregate, so pace is plays per game.",
+                "substitute": False,
+                "tooltip": "Offensive plays per game. This is volume, not seconds between snaps.",
+                "note": "",
             },
         ],
     },
     {
         "id": "fourth",
         "label": "4th-down go rate",
-        "missing": "4th-down go rate is not in the stored aggregate.",
+        "hide_if_missing": True,
+        "missing": "",
         "options": [
             {
                 "key": "fourth_down_go_rate",
                 "fmt": "pct",
                 "substitute": False,
                 "tooltip": (
-                    "Share of 4th downs they play (pass or run) instead of punting "
-                    "or kicking. The percentile is how often they go, not whether it works."
+                    "Share of 4th-and-1-to-4 snaps between the opponent 45 and the "
+                    "opponent 25, when not trailing by more than 16, that are a pass "
+                    "or a run. The chip is hidden until this rate is stored."
                 ),
                 "note": "",
             },
@@ -489,42 +350,30 @@ _STYLE: list[dict[str, Any]] = [
     {
         "id": "explosive",
         "label": "Explosive play rate",
-        "missing": "Explosive play rate is not in this aggregate.",
+        "hide_if_missing": True,
+        "missing": "",
         "options": [
             {
-                "key": "off_explosive_play_rate",
+                "key": "off_explosive_split_rate",
                 "fmt": "pct",
                 "substitute": False,
-                "tooltip": "Share of offensive plays that gain 20 or more yards.",
+                "tooltip": "Rushes of 10 or more yards and dropbacks of 20 or more, as one rate.",
                 "note": "",
             },
         ],
     },
     {
-        "id": "pressure",
-        "label": "Pressure",
-        "missing": "Pressure rate is not in this aggregate.",
+        "id": "sack",
+        "label": "Sack rate",
+        "hide_if_missing": True,
+        "missing": "",
         "options": [
             {
-                "key": "pressure_rate",
+                "key": "sack_rate",
                 "fmt": "pct",
-                "substitute": True,
-                "tooltip": (
-                    "Quarterback-hit rate on pass plays faced, including sacks. "
-                    "Havoc rate (tackles for loss, forced fumbles, interceptions) "
-                    "is not a separate metric in this feed."
-                ),
-                "note": (
-                    "Havoc rate is not in this feed, so pressure is the quarterback-hit "
-                    "rate on pass plays faced."
-                ),
-            },
-            {
-                "key": "sacks_per_game",
-                "fmt": "num2",
-                "substitute": True,
-                "tooltip": "Sacks per game. Pressure rate and havoc rate are not in this aggregate.",
-                "note": "Pressure rate and havoc rate are not in this aggregate, so this is sacks per game.",
+                "substitute": False,
+                "tooltip": "Sacks per dropback faced, including scrambles in the denominator.",
+                "note": "",
             },
         ],
     },
@@ -590,6 +439,47 @@ def _metric_value(profile: dict | None, key: str) -> float | None:
     return float(raw)
 
 
+def _games_played(profile: dict | None) -> int | None:
+    rec = (profile or {}).get("record") if isinstance(profile, dict) else None
+    if not isinstance(rec, dict) or not any(k in rec for k in ("wins", "losses", "ties")):
+        return None
+    return int(rec.get("wins") or 0) + int(rec.get("losses") or 0) + int(rec.get("ties") or 0)
+
+
+def finalize_label(
+    gap: float | None,
+    *,
+    off_value: float | None,
+    def_value: float | None,
+    epa: bool,
+    games_a: int | None,
+    games_b: int | None,
+) -> tuple[str | None, str | None]:
+    """Percentile label, plus the EPA-gap floor and the early-season cap.
+
+    An EPA lane is Even unless the two units differ by at least
+    ``EPA_EDGE_MIN`` EPA/play. Big edge becomes Edge until both teams have
+    ``EARLY_SEASON_GAMES`` games.
+    """
+    label = label_for_gap(gap)
+    if label is None or gap is None:
+        return None, None
+    if label != "Even" and epa:
+        if (
+            off_value is None
+            or def_value is None
+            or abs(float(off_value) - float(def_value)) < EPA_EDGE_MIN
+        ):
+            label = "Even"
+    if label == "Big edge" and (
+        (isinstance(games_a, int) and games_a < EARLY_SEASON_GAMES)
+        or (isinstance(games_b, int) and games_b < EARLY_SEASON_GAMES)
+    ):
+        label = "Edge"
+    favored = "even" if label == "Even" else ("offense" if float(gap) > 0 else "defense")
+    return label, favored
+
+
 def _side_matchup(
     *,
     offense: str,
@@ -597,14 +487,26 @@ def _side_matchup(
     off_profile: dict | None,
     def_profile: dict | None,
     option: dict[str, Any],
+    games_a: int | None,
+    games_b: int | None,
 ) -> dict[str, Any] | None:
     off_pct = _pct(off_profile, option["off"])
     def_pct = _pct(def_profile, option["def"])
     if off_pct is None or def_pct is None:
         return None
+    off_value = _metric_value(off_profile, option["off"])
+    def_value = _metric_value(def_profile, option["def"])
     gap = off_pct - def_pct
-    label = label_for_gap(gap)
-    side = favored_side(gap)
+    label, side = finalize_label(
+        gap,
+        off_value=off_value,
+        def_value=def_value,
+        epa=bool(option.get("epa")),
+        games_a=games_a,
+        games_b=games_b,
+    )
+    if label is None or side is None:
+        return None
     favored_team = None
     if side == "offense":
         favored_team = offense
@@ -617,6 +519,8 @@ def _side_matchup(
         "defense_metric": option["def"],
         "offense_percentile": round(off_pct, 1),
         "defense_percentile": round(def_pct, 1),
+        "offense_value": None if off_value is None else round(off_value, 4),
+        "defense_value": None if def_value is None else round(def_value, 4),
         "gap": round(gap, 1),
         "label": label,
         "favored": side,
@@ -634,21 +538,32 @@ def build_unit_edges(
     profile_a = profile_a or {}
     profile_b = profile_b or {}
     season = profile_a.get("season") or profile_b.get("season")
+    games_a = _games_played(profile_a)
+    games_b = _games_played(profile_b)
     phases: list[dict[str, Any]] = []
+    shared_defense = {"def_epa_per_play", "def_success_rate"}
     for phase in _PHASES:
         lanes: list[dict[str, Any]] = []
         missing: list[str] = []
+        used_fallback_label = False
+        used_primary = False
         for lane in phase["lanes"]:
             chosen = None
             chosen_option = None
             for option in lane["options"]:
+                # Pass and rush never borrow the overall defense. That made
+                # the two bars identical.
+                if phase["id"] in {"pass", "rush"} and option["def"] in shared_defense:
+                    continue
                 a_side = _side_matchup(
                     offense=team_a, defense=team_b,
                     off_profile=profile_a, def_profile=profile_b, option=option,
+                    games_a=games_a, games_b=games_b,
                 )
                 b_side = _side_matchup(
                     offense=team_b, defense=team_a,
                     off_profile=profile_b, def_profile=profile_a, option=option,
+                    games_a=games_a, games_b=games_b,
                 )
                 if a_side is None or b_side is None:
                     continue
@@ -660,6 +575,10 @@ def build_unit_edges(
                     missing.append(lane["missing"])
                 continue
             a_side, b_side = chosen
+            if chosen_option.get("phase_label"):
+                used_fallback_label = True
+            else:
+                used_primary = True
             lanes.append({
                 "id": lane["id"],
                 "metric_label": chosen_option.get("metric_label") or lane["metric_label"],
@@ -669,17 +588,30 @@ def build_unit_edges(
                 "a": a_side,
                 "b": b_side,
             })
+        coming = phase.get("coming_soon") if not lanes else None
+        if used_primary:
+            phase_label = phase["label"]
+        elif used_fallback_label:
+            phase_label = "Overall offense"
+        else:
+            phase_label = phase["label"]
         phases.append({
             "id": phase["id"],
-            "label": phase["label"],
+            "label": phase_label,
             "lanes": lanes,
-            "missing": missing,
+            "missing": [] if coming else missing,
+            "coming_soon": coming,
         })
     return {
         "team_a": team_a,
         "team_b": team_b,
         "profile_season": season,
-        "thresholds": {"even_below": EDGE_EVEN_BELOW, "big_at": EDGE_BIG_AT},
+        "thresholds": {
+            "even_below": EDGE_EVEN_BELOW,
+            "big_at": EDGE_BIG_AT,
+            "epa_min": EPA_EDGE_MIN,
+            "early_games": EARLY_SEASON_GAMES,
+        },
         "phases": phases,
     }
 
@@ -805,6 +737,8 @@ def _style_team(profile: dict | None, team: str) -> dict[str, Any]:
             }
             break
         if chosen is None:
+            if slot.get("hide_if_missing"):
+                continue
             chosen = {
                 "id": slot["id"],
                 "label": slot["label"],
