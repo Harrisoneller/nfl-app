@@ -715,7 +715,11 @@ export function buildProjection(predicted: {
   hypothetical?: boolean;
   neutral_site?: boolean;
   week?: number | null;
+  game_id?: string | null;
   gameday?: string | null;
+  gametime?: string | null;
+  kickoff?: string | null;
+  start_time?: string | null;
   played?: boolean;
   home_score?: number | null;
   away_score?: number | null;
@@ -743,7 +747,10 @@ export function buildProjection(predicted: {
     hypothetical: Boolean(predicted.hypothetical),
     neutral_site: Boolean(predicted.neutral_site),
     week: predicted.week ?? null,
+    game_id: predicted.game_id ?? null,
     gameday: predicted.gameday ?? null,
+    gametime: predicted.gametime ?? null,
+    kickoff: predicted.kickoff ?? predicted.start_time ?? null,
     played: Boolean(predicted.played),
     final_home_score: predicted.home_score ?? null,
     final_away_score: predicted.away_score ?? null,

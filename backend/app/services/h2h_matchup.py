@@ -33,7 +33,7 @@ from __future__ import annotations
 
 import math
 from collections import defaultdict
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from statistics import median
 from typing import Any
 
@@ -54,6 +54,9 @@ SPREAD_MOVEMENT_ABS_MAX = 10.0
 # Odds-snapshot rows are full-game when the writer stored no market key.
 # Anything else (alternate, team total, half, quarter, player prop) is ignored.
 FULL_GAME_MARKET_KEYS = frozenset({"h2h", "spreads", "totals"})
+# A capture inside this window is in-play. GB @ LAR's "current" number was
+# 1.6s after the 7:00 PM CT kickoff, still before the odds commence time.
+PREGAME_BUFFER = timedelta(minutes=5)
 # An Edge or Big edge on an EPA lane also needs this much EPA/play between units.
 EPA_EDGE_MIN = 0.05
 # Fewer played games than this and a Big edge is capped at Edge.
@@ -838,7 +841,10 @@ def build_projection(predicted: dict | None) -> dict[str, Any] | None:
         "hypothetical": bool(predicted.get("hypothetical")),
         "neutral_site": bool(predicted.get("neutral_site")),
         "week": predicted.get("week"),
+        "game_id": predicted.get("game_id") or None,
         "gameday": predicted.get("gameday"),
+        "gametime": predicted.get("gametime") or None,
+        "kickoff": predicted.get("kickoff") or predicted.get("start_time") or None,
         "played": bool(predicted.get("played")),
         "final_home_score": predicted.get("home_score"),
         "final_away_score": predicted.get("away_score"),
@@ -949,15 +955,36 @@ def is_full_game_snapshot(row: Any) -> bool:
     return str(market) in FULL_GAME_MARKET_KEYS
 
 
-def capture_is_pregame(row: Any) -> bool:
-    """True when ``captured_at`` is at or before this row's ``commence_time``.
+def _clock(value: Any) -> datetime | None:
+    """A datetime or ISO string as UTC. Anything else is no clock."""
+    if isinstance(value, datetime):
+        return _as_utc(value)
+    if isinstance(value, str) and value.strip():
+        try:
+            parsed = datetime.fromisoformat(value)
+        except ValueError:
+            return None
+        return _as_utc(parsed)
+    return None
 
-    A later capture is the in-play line (the total follows the score). A row
-    with no commence time is not pregame.
+
+def capture_is_pregame(row: Any, kickoff: datetime | str | None = None) -> bool:
+    """True when this capture is still the pregame number.
+
+    The deadline is five minutes before the resolved game's kickoff. A
+    capture 1.6s after that kickoff is in-play even when the odds
+    ``commence_time`` is later. With no kickoff, the deadline is that
+    commence time and the five minutes are not applied.
     """
     captured = _as_utc(getattr(row, "captured_at", None))
+    if captured is None:
+        return False
+    if kickoff is not None:
+        clock = _clock(kickoff)
+        if clock is not None:
+            return captured <= clock - PREGAME_BUFFER
     commence = _as_utc(getattr(row, "commence_time", None))
-    if captured is None or commence is None:
+    if commence is None:
         return False
     return captured <= commence
 

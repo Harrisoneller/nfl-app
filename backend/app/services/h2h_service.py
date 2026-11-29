@@ -86,8 +86,9 @@ async def head_to_head(
     profile_season = season - 1 if season > latest_completed_season() else season
     agg_rev = await analytics_service._aggregate_revision(profile_season)
     # lines3: opener/current are one event id's pregame captures.
-    # lines2 still cached a team-pair history that could mix event ids.
-    key = f"{a}:{b}:{season}:v{final_count}:agg{agg_rev}:lines3"
+    # sched: the meeting is the nflverse release row, and pregame stops
+    # five minutes before that kickoff.
+    key = f"{a}:{b}:{season}:v{final_count}:agg{agg_rev}:lines3:sched"
     cache_args = dict(
         kind="h2h",
         key=key,
@@ -341,6 +342,7 @@ async def _compute_head_to_head(
         "market_context": market_context,
         "market_lines": _posted_line_history(
             db, market_context, home_id, away_id, season=season, team_a=a, team_b=b,
+            kickoff=_schedule_kickoff(predicted_game),
         ),
         "decision_metrics": decision_metrics,
         "profile": {
@@ -384,33 +386,103 @@ def _attach_displayed_market(pred: dict[str, Any] | None, market_context: dict[s
     })
 
 
-async def _scheduled_meeting(season: int, a: str, b: str) -> dict[str, Any] | None:
-    """Find the first game in the season where teams a and b face each other."""
+async def _scheduled_meeting(
+    season: int, a: str, b: str, now: datetime | None = None,
+) -> dict[str, Any] | None:
+    """The regular-season game these two teams play, in either home/away order.
+
+    A pair that meets twice resolves to the game in the current week, including
+    one that already has a score. Otherwise the meeting whose kickoff is
+    closest to ``now`` — a previous meeting still comes back, and it is not a
+    neutral-site hypothetical. Kickoff is the Eastern wall clock as UTC.
+    """
+    a = canonical_team(a) or a
+    b = canonical_team(b) or b
     df = await _nfl.schedules_df(season)
     if df is None or len(df) == 0:
         return None
-    df = df.copy()
-    df["home_team"] = df["home_team"].map(lambda x: canonical_team(x) if isinstance(x, str) else x)
-    df["away_team"] = df["away_team"].map(lambda x: canonical_team(x) if isinstance(x, str) else x)
-    sub = df[((df["home_team"] == a) & (df["away_team"] == b))
-             | ((df["home_team"] == b) & (df["away_team"] == a))]
-    sub = sub.dropna(subset=["home_team", "away_team"]).sort_values("week")
-    if len(sub) == 0:
+    g = _choose_meeting(df, a, b, now)
+    if g is None:
         return None
-    g = sub.iloc[0]
+    kick = predictions_service._kickoff_utc(g)
+    kick_iso = kick.isoformat() if kick is not None else None
     return {
-        "game_id": str(g.get("game_id") or ""),
+        "game_id": _cell_str(g.get("game_id")),
         "season": int(season),
         "week": _safe_int(g.get("week")),
-        "gameday": str(g.get("gameday") or ""),
+        "gameday": _cell_str(g.get("gameday")),
+        "gametime": _cell_str(g.get("gametime")),
+        "kickoff": kick_iso,
+        "start_time": kick_iso,
         "home_team": g["home_team"],
         "away_team": g["away_team"],
-        "venue": str(g.get("stadium") or ""),
-        "broadcast": str(g.get("network") or ""),
+        "venue": _cell_str(g.get("stadium")),
+        "broadcast": _cell_str(g.get("network")),
+        "neutral_site": _cell_str(g.get("location")).lower() == "neutral",
+        "hypothetical": False,
         "played": pd.notna(g.get("home_score")) and pd.notna(g.get("away_score")),
         "home_score": _safe_int(g.get("home_score")),
         "away_score": _safe_int(g.get("away_score")),
     }
+
+
+def _choose_meeting(
+    df: pd.DataFrame, a: str, b: str, now: datetime | None = None,
+) -> pd.Series | None:
+    """Pick the meeting row. Regular season, either home/away order."""
+    if "home_team" not in df.columns or "away_team" not in df.columns:
+        return None
+    home = df["home_team"].map(lambda x: canonical_team(x) if isinstance(x, str) else x)
+    away = df["away_team"].map(lambda x: canonical_team(x) if isinstance(x, str) else x)
+    mask = ((home == a) & (away == b)) | ((home == b) & (away == a))
+    sub = df.loc[mask].copy()
+    if len(sub) == 0:
+        return None
+    sub["home_team"] = home.loc[sub.index]
+    sub["away_team"] = away.loc[sub.index]
+    if "game_type" in sub.columns:
+        reg = sub[sub["game_type"].astype(str).str.upper() == "REG"]
+        if len(reg):
+            sub = reg
+    sub = sub.dropna(subset=["home_team", "away_team"])
+    if len(sub) == 0:
+        return None
+    sub["_week"] = pd.to_numeric(sub["week"], errors="coerce") if "week" in sub.columns else pd.NA
+    current = predictions_service._next_unplayed_reg_week(df, now)
+    if current is not None:
+        in_week = sub[sub["_week"] == int(current)]
+        if len(in_week):
+            return in_week.sort_values("_week").iloc[0]
+    clock = _as_utc_now(now)
+
+    def _rank(row: pd.Series) -> tuple:
+        kick = predictions_service._kickoff_utc(row)
+        week = float(row["_week"]) if pd.notna(row["_week"]) else 99.0
+        game_id = _cell_str(row.get("game_id"))
+        if kick is None:
+            return (1, week, game_id)
+        return (0, abs((kick - clock).total_seconds()), game_id)
+
+    best = min(sub.index, key=lambda idx: _rank(sub.loc[idx]))
+    return sub.loc[best]
+
+
+def _as_utc_now(now: datetime | None) -> datetime:
+    clock = now or datetime.now(UTC)
+    if clock.tzinfo is None:
+        return clock.replace(tzinfo=UTC)
+    return clock.astimezone(UTC)
+
+
+def _cell_str(value: Any) -> str:
+    if value is None:
+        return ""
+    try:
+        if pd.isna(value):
+            return ""
+    except (TypeError, ValueError):
+        pass
+    return str(value).strip()
 
 
 async def _historical_h2h(a: str, b: str, n_seasons: int) -> dict[str, Any]:
@@ -814,6 +886,16 @@ def _event_id_for_meeting(rows: list[Any], game: Game) -> str | None:
     return min(buckets, key=_rank)
 
 
+def _schedule_kickoff(predicted_game: dict[str, Any] | None) -> str | None:
+    """Kickoff from the schedule lookup. A hypothetical matchup has none."""
+    if not isinstance(predicted_game, dict) or predicted_game.get("hypothetical"):
+        return None
+    kick = predicted_game.get("kickoff") or predicted_game.get("start_time")
+    if isinstance(kick, str) and kick.strip():
+        return kick
+    return None
+
+
 def _posted_line_history(
     db: Session,
     market_context: dict[str, Any] | None,
@@ -824,15 +906,17 @@ def _posted_line_history(
     team_a: str | None = None,
     team_b: str | None = None,
     now: datetime | None = None,
+    kickoff: datetime | str | None = None,
 ) -> dict[str, Any]:
     """Opener and current full-game spread/total for one event. No model input.
 
     The meeting is the nearest kickoff of the two teams. Opener is the earliest
     pregame full-game capture of that event id in this season. Current is the
-    latest such capture. A capture after commence time is in-play and is not
-    current. An August 31 row counts only when its event id is this meeting.
-    With no such rows, a posted full-game number for the same home/away is the
-    current line and the opener stays blank.
+    latest such capture. Pregame ends five minutes before the schedule
+    lookup's kickoff. With no lookup, a capture after the odds commence time
+    is in-play and is not current. An August 31 row counts only when its
+    event id is this meeting. With no such rows, a posted full-game number
+    for the same home/away is the current line and the opener stays blank.
     """
     current_spread = current_total = None
     open_spread = open_total = None
@@ -867,7 +951,7 @@ def _posted_line_history(
                     if event_id is not None
                     and str(row.event_id) == event_id
                     and is_full_game_snapshot(row)
-                    and capture_is_pregame(row)
+                    and capture_is_pregame(row, kickoff=kickoff)
                     and capture_in_season(row, season)
                 ]
                 history = consensus_line_history(kept)

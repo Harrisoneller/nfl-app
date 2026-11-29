@@ -220,6 +220,17 @@ def _current_season() -> int:
     return current_or_upcoming_season()
 
 
+def _release_schedule() -> pd.DataFrame | None:
+    """Full nflverse games table, or None when the release file cannot be read."""
+    return nflverse_stats.load_schedules()
+
+
+def _filter_schedule_season(df: pd.DataFrame, season: int) -> pd.DataFrame:
+    """Rows for ``season``. A copy, so callers can edit without touching the cache."""
+    seasons = pd.to_numeric(df["season"], errors="coerce")
+    return df.loc[seasons == int(season)].reset_index(drop=True).copy()
+
+
 async def _run_direct(fn, *args, timeout: float = 90.0, fn_name: str = "", **kwargs):
     """Thread + timeout + circuit breaker for direct nflverse reads.
 
@@ -287,6 +298,17 @@ class NflDataPyAdapter:
         return await _run_sync_safe(nfl.import_seasonal_rosters, [season], fn_name="rosters")
 
     async def schedules_df(self, season: int):
+        """One season of the nflverse schedule.
+
+        ``nfl_data_py.import_schedules`` still downloads
+        ``http://www.habitatring.com/games.csv``. That URL 404s, so the call
+        returns nothing and every meeting looks unscheduled. The release file
+        (``schedules/games.csv``) is the table the week slate was synced from.
+        Habitatring is only a fallback when that file cannot be read.
+        """
+        full = await _run_direct(_release_schedule, fn_name="schedules_release")
+        if full is not None and len(full) and "season" in full.columns:
+            return _filter_schedule_season(full, season)
         return await _run_sync_safe(nfl.import_schedules, [season], fn_name="schedules")
 
     async def ids_df(self):

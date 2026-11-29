@@ -429,7 +429,11 @@ export type H2HMatchup = {
     home_team: string;
     away_team: string;
     week: number | null;
+    game_id?: string | null;
     gameday: string | null;
+    gametime?: string | null;
+    kickoff?: string | null;
+    start_time?: string | null;
     neutral_site?: boolean;
     hypothetical?: boolean;
     played?: boolean;
