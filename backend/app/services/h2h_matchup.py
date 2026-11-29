@@ -48,8 +48,9 @@ FULL_GAME_TOTAL_MIN = 30.0
 FULL_GAME_TOTAL_MAX = 65.0
 FULL_GAME_SPREAD_ABS_MAX = 25.0
 # Movement past this is hidden. Each endpoint stays when it is inside the bounds.
+# A 7.5-point pregame spread move (NYG @ IND, Aug 31 to week 12) is shown.
 TOTAL_MOVEMENT_ABS_MAX = 10.0
-SPREAD_MOVEMENT_ABS_MAX = 7.0
+SPREAD_MOVEMENT_ABS_MAX = 10.0
 # Odds-snapshot rows are full-game when the writer stored no market key.
 # Anything else (alternate, team total, half, quarter, player prop) is ignored.
 FULL_GAME_MARKET_KEYS = frozenset({"h2h", "spreads", "totals"})
@@ -948,23 +949,29 @@ def is_full_game_snapshot(row: Any) -> bool:
     return str(market) in FULL_GAME_MARKET_KEYS
 
 
-def capture_is_pregame(row: Any, kickoff: datetime | None) -> bool:
-    """True when the capture is at or before this event's kickoff.
+def capture_is_pregame(row: Any) -> bool:
+    """True when ``captured_at`` is at or before this row's ``commence_time``.
 
-    The snapshot's own commence time is the cutoff. A later capture is the
-    in-play line (the total follows the score). Kickoff is only the fallback
-    when commence time was not stored.
+    A later capture is the in-play line (the total follows the score). A row
+    with no commence time is not pregame.
+    """
+    captured = _as_utc(getattr(row, "captured_at", None))
+    commence = _as_utc(getattr(row, "commence_time", None))
+    if captured is None or commence is None:
+        return False
+    return captured <= commence
+
+
+def capture_in_season(row: Any, season: int) -> bool:
+    """True when the capture falls in this NFL season or its playoffs.
+
+    January of the next calendar year still belongs to the season. A prior
+    season's row does not, even if it shares a team pair.
     """
     captured = _as_utc(getattr(row, "captured_at", None))
     if captured is None:
         return False
-    commence = _as_utc(getattr(row, "commence_time", None))
-    if commence is not None:
-        return captured <= commence
-    kick = _as_utc(kickoff)
-    if kick is None:
-        return False
-    return captured <= kick
+    return season <= captured.year <= season + 1
 
 
 def _median_attr(group: list[Any], attr: str) -> float | None:

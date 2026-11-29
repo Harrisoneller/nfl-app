@@ -219,26 +219,38 @@ def test_implausible_line_is_dropped_and_wide_movement_is_hidden():
     assert "edge" not in lines
     assert "cover" not in json.dumps(lines).lower()
 
-    # Sunday slate moves of 7.5 and 8 points stay off the movement field.
-    wide = assemble_market_lines(
+    # A 7.5-point pregame spread move is inside the cap of 10.
+    shown = assemble_market_lines(
         current_spread=5.0,
         open_spread=-2.5,
         current_total=42.0,
         open_total=47.5,
     )
-    assert wide["spread_movement"] is None
-    assert wide["current_spread"] == 5.0
-    assert wide["open_spread"] == -2.5
-    assert wide["total_movement"] == -5.5
+    assert shown["spread_movement"] == 7.5
+    assert shown["current_spread"] == 5.0
+    assert shown["open_spread"] == -2.5
+    assert shown["total_movement"] == -5.5
 
     at_bound = assemble_market_lines(
-        current_spread=4.0,
+        current_spread=7.0,
         open_spread=-3.0,
         current_total=45.0,
         open_total=35.0,
     )
-    assert at_bound["spread_movement"] == 7.0
+    assert at_bound["spread_movement"] == 10.0
     assert at_bound["total_movement"] == 10.0
+
+    over = assemble_market_lines(
+        current_spread=8.0,
+        open_spread=-3.0,
+        current_total=56.0,
+        open_total=45.0,
+    )
+    assert over["spread_movement"] is None
+    assert over["total_movement"] is None
+    assert over["current_spread"] == 8.0
+    assert over["open_spread"] == -3.0
+    assert over["current_total"] == 56.0
 
     outside = assemble_market_lines(
         current_spread=26.0,

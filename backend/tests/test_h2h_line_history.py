@@ -72,6 +72,30 @@ def test_live_total_and_other_meetings_are_not_the_current_line():
         home_spread=-1.25,
         total=49.5,
     ))
+    # Same August 31 clock time as the multi-pair pull, and a commence time
+    # close enough to this kickoff to match the team pair. A different event
+    # id must not become the opener.
+    db.add(_snap(
+        event_id="aug31-other-pair",
+        captured_at=datetime(2026, 8, 31, 1, tzinfo=UTC),
+        commence_time=KICK,
+        book="DraftKings",
+        home_team_id="DAL",
+        away_team_id="PHI",
+        home_spread=-14.0,
+        total=41.0,
+    ))
+    # Prior season, same event id. Not this season's opener.
+    db.add(_snap(
+        event_id="thanksgiving",
+        captured_at=datetime(2025, 8, 31, 1, tzinfo=UTC),
+        commence_time=KICK,
+        book="DraftKings",
+        home_team_id="DAL",
+        away_team_id="PHI",
+        home_spread=0.0,
+        total=40.0,
+    ))
     db.add(_snap(
         event_id="thanksgiving",
         captured_at=datetime(2026, 8, 31, 1, tzinfo=UTC),
@@ -166,9 +190,84 @@ def test_live_total_and_other_meetings_are_not_the_current_line():
         assert lines["spread_movement"] == -2.25
         assert lines["total_movement"] == -2.0
         assert lines["current_total"] != 74.5
+        assert lines["as_of"].startswith("2026-11-26T18:00:00")
         assert "edge" not in lines
         blob = str(lines).lower()
         assert "cover" not in blob
+        assert "over_prob" not in blob
+    db.close()
+
+
+def test_nyg_ind_pregame_spread_move_of_7_5_is_shown():
+    """NYG @ IND opened -2.5 on the August pull and is 5.0 before kickoff.
+
+    The 7.5-point move is the line for that event id. A second event id in
+    the same August 31 pull does not replace the opener.
+    """
+    db = _session()
+    kick = datetime(2026, 11, 29, 18, tzinfo=UTC)
+    db.add(Game(
+        id="2026_12_NYG_IND",
+        season=2026,
+        week=12,
+        start_time=kick,
+        home_team_id="IND",
+        away_team_id="NYG",
+        status="scheduled",
+        raw={},
+    ))
+    db.add(_snap(
+        event_id="nyg-ind",
+        captured_at=datetime(2026, 8, 31, 1, tzinfo=UTC),
+        commence_time=kick,
+        book="DraftKings",
+        home_team_id="IND",
+        away_team_id="NYG",
+        home_spread=-2.5,
+        total=47.5,
+    ))
+    db.add(_snap(
+        event_id="aug31-other-pair",
+        captured_at=datetime(2026, 8, 31, 1, tzinfo=UTC),
+        commence_time=kick,
+        book="DraftKings",
+        home_team_id="IND",
+        away_team_id="NYG",
+        home_spread=-9.0,
+        total=55.0,
+    ))
+    db.add(_snap(
+        event_id="nyg-ind",
+        captured_at=datetime(2026, 11, 29, 13, tzinfo=UTC),
+        commence_time=kick,
+        book="DraftKings",
+        home_team_id="IND",
+        away_team_id="NYG",
+        home_spread=5.0,
+        total=42.0,
+    ))
+    db.add(_snap(
+        event_id="nyg-ind",
+        captured_at=datetime(2026, 11, 29, 13, tzinfo=UTC),
+        commence_time=kick,
+        book="FanDuel",
+        home_team_id="IND",
+        away_team_id="NYG",
+        home_spread=5.0,
+        total=42.0,
+    ))
+    db.commit()
+    lines = _posted_line_history(
+        db, None, "NYG", "IND", season=2026, team_a="NYG", team_b="IND", now=NOW,
+    )
+    assert lines["open_spread"] == -2.5
+    assert lines["open_total"] == 47.5
+    assert lines["current_spread"] == 5.0
+    assert lines["current_total"] == 42.0
+    assert lines["spread_movement"] == 7.5
+    assert lines["total_movement"] == -5.5
+    assert "edge" not in lines
+    assert "cover" not in str(lines).lower()
     db.close()
 
 

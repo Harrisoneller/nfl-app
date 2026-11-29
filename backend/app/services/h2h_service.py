@@ -25,6 +25,7 @@ from ..utils.teams import canonical_team
 from . import analytics_service, artifact_cache, betting_service, elo_service, predictions_service
 from .h2h_matchup import (
     assemble_market_lines,
+    capture_in_season,
     capture_is_pregame,
     consensus_line_history,
     is_full_game_snapshot,
@@ -84,9 +85,9 @@ async def head_to_head(
     # revision means a worker materialize changes this key on its own.
     profile_season = season - 1 if season > latest_completed_season() else season
     agg_rev = await analytics_service._aggregate_revision(profile_season)
-    # lines2: opener/current now come from one game's pre-kickoff snapshots.
-    # The previous key cached the live 74.5 total.
-    key = f"{a}:{b}:{season}:v{final_count}:agg{agg_rev}:lines2"
+    # lines3: opener/current are one event id's pregame captures.
+    # lines2 still cached a team-pair history that could mix event ids.
+    key = f"{a}:{b}:{season}:v{final_count}:agg{agg_rev}:lines3"
     cache_args = dict(
         kind="h2h",
         key=key,
@@ -752,7 +753,7 @@ def _line_history_game(
 
     Either home/away order counts. DAL/PHI play twice; the page URL does not
     say which one, and a hypothetical matchup has no week. The other meeting's
-    snapshots stay out because the caller then matches commence time.
+    snapshots stay out because the caller then keeps one event id.
     """
     from .scores_service import trusted_kickoff_of
 
@@ -780,6 +781,39 @@ def _line_history_game(
     return min(games, key=_rank)
 
 
+def _event_id_for_meeting(rows: list[Any], game: Game) -> str | None:
+    """Odds event id for this meeting.
+
+    A snapshot is this game when home, away, and commence time match it.
+    The shared August 31 pull stored many pairs at one clock time; only the
+    event id tied to this kickoff is the meeting. The closest commence time
+    wins, then the event with more rows.
+    """
+    from .h2h_matchup import _as_utc
+    from .scores_service import _snapshot_matches_game, trusted_kickoff_of
+
+    kick = trusted_kickoff_of(game)
+    buckets: dict[str, list[Any]] = defaultdict(list)
+    for row in rows:
+        event_id = getattr(row, "event_id", None)
+        if not event_id or not _snapshot_matches_game(game, row):
+            continue
+        buckets[str(event_id)].append(row)
+    if not buckets:
+        return None
+
+    def _rank(event_id: str) -> tuple[float, int, str]:
+        distances = []
+        for row in buckets[event_id]:
+            commence = _as_utc(getattr(row, "commence_time", None))
+            if commence is not None and kick is not None:
+                distances.append(abs((commence - kick).total_seconds()))
+        distance = min(distances) if distances else float("inf")
+        return (distance, -len(buckets[event_id]), event_id)
+
+    return min(buckets, key=_rank)
+
+
 def _posted_line_history(
     db: Session,
     market_context: dict[str, Any] | None,
@@ -791,11 +825,12 @@ def _posted_line_history(
     team_b: str | None = None,
     now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Opener and current full-game spread/total for one meeting. No model input.
+    """Opener and current full-game spread/total for one event. No model input.
 
-    Snapshots are read inside the cached compose, not on a warm cache hit.
-    Rows have to match that meeting's kickoff, be a full-game market, and have
-    been captured at or before kickoff. A live total is not the current line.
+    The meeting is the nearest kickoff of the two teams. Opener is the earliest
+    pregame full-game capture of that event id in this season. Current is the
+    latest such capture. A capture after commence time is in-play and is not
+    current. An August 31 row counts only when its event id is this meeting.
     With no such rows, a posted full-game number for the same home/away is the
     current line and the opener stays blank.
     """
@@ -806,7 +841,6 @@ def _posted_line_history(
     if pair[0] and pair[1] and season is not None:
         try:
             from ..models.odds_snapshot import OddsSnapshot
-            from .scores_service import _snapshot_matches_game, trusted_kickoff_of
 
             game = _line_history_game(db, season, pair[0], pair[1], now=now)
             posted_home = game.home_team_id if game is not None else home_id
@@ -819,7 +853,6 @@ def _posted_line_history(
                 current_spread = posted.get("market_spread_home")
                 current_total = posted.get("market_total")
             if game is not None and game.home_team_id and game.away_team_id:
-                kick = trusted_kickoff_of(game)
                 rows = (
                     db.query(OddsSnapshot)
                     .filter(
@@ -828,11 +861,14 @@ def _posted_line_history(
                     )
                     .all()
                 )
+                event_id = _event_id_for_meeting(rows, game)
                 kept = [
                     row for row in rows
-                    if _snapshot_matches_game(game, row)
+                    if event_id is not None
+                    and str(row.event_id) == event_id
                     and is_full_game_snapshot(row)
-                    and capture_is_pregame(row, kick)
+                    and capture_is_pregame(row)
+                    and capture_in_season(row, season)
                 ]
                 history = consensus_line_history(kept)
                 if history:
