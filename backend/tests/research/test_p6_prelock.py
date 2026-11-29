@@ -20,6 +20,7 @@ from research.nfl_drive_sim.run_p6 import (
     PinError,
     assert_pins,
     depth_charts,
+    load_pinned_inputs,
     publish,
     replay_one,
     roster,
@@ -378,6 +379,57 @@ def test_score_aborts_before_the_slate_when_a_pin_fails(monkeypatch, tmp_path):
     with pytest.raises(PinError):
         score()
     assert called == []
+
+
+def test_p6_inputs_do_not_call_the_cache_schedule_or_the_network(monkeypatch):
+    import urllib.request
+
+    from research.nfl_drive_sim import p3_features, run_p5
+
+    hits = []
+
+    def schedule(*_args, **_kwargs):
+        hits.append("schedule")
+        raise AssertionError("P6 called _schedule")
+
+    def download(*_args, **_kwargs):
+        hits.append("download")
+        raise AssertionError("P6 called _download")
+
+    def urlopen(*_args, **_kwargs):
+        hits.append("urlopen")
+        raise AssertionError("P6 called urlopen")
+
+    monkeypatch.setattr(p3_features, "_schedule", schedule)
+    monkeypatch.setattr(run_p5, "_download", download)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    schedule_frame, stats = load_pinned_inputs()
+    assert hits == []
+    assert len(schedule_frame) > 0
+    assert "kickoff_et" in schedule_frame.columns
+    assert len(stats) > 0
+
+
+def test_week_cutoff_is_the_first_kickoff_on_the_full_schedule(monkeypatch):
+    from research.nfl_drive_sim import skill_roster as charts_module
+
+    games, panel, eligible, history, team_scores, charts, simulate = _synthetic_slate()
+    late = pd.Timestamp(games.loc[0, "kickoff_et"])
+    early = late - pd.Timedelta(days=3)
+    full = pd.concat([
+        games,
+        pd.DataFrame([{
+            "game_id": "early", "season": 2017, "week": 1, "game_type": "REG",
+            "kickoff_et": early, "home_team": "HOM", "away_team": "OTH",
+            "home_score": 10, "away_score": 7,
+        }]),
+    ], ignore_index=True)
+    monkeypatch.setattr(charts_module, "load_pinned_depth_charts", lambda *_args, **_kwargs: charts)
+    result = score_prepared(
+        games, panel, eligible, history, team_scores, simulate, full_schedule=full,
+    )
+    assert result["cutoffs"][(2017, 1)] == early
+    assert result["cutoffs"][(2017, 1)] != late
 
 
 def test_run_p5_roster_uses_the_prekickoff_skill_rule():

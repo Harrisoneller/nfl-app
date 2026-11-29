@@ -13,6 +13,7 @@ import numpy as np
 import pandas as pd
 
 from . import skill_roster
+from .calendar import parse_wall_kickoff
 from .models import crps_ensemble
 from .opp_replay import coefficients_for_season
 from .opp_replay import replay_one as _replay_one
@@ -35,6 +36,14 @@ ELIGIBLE_SHA256 = "9ba913512e13f41db49be7340520ff68d2683f5d6a6c98d3fdc76333c4f2d
 ELIGIBLE_N = 44788
 NOISE_SHA256 = "d535c987fe5f9cb1b3e2a2d5fbf2563bf490c4b310724896a11ff4c35acb21e6"
 DEPTH_DIR_SHA256 = "abc6177dfc016689d59a6374dbe068f8347bde30634296cff46ae6e6a524835a"
+SCHEDULE_PATH = ROOT / "outputs" / "totals" / "freezes" / "2026_w12_20261125T2000_update_sidecar" / "games.parquet"
+SCHEDULE_SHA256 = "255e7c524e53d66ce8cf1cdfe0d5a2ec21d8241d2e4393e918b26012b8e8ba1b"
+PLAYER_STAT_FILES = {
+    "outputs/p5/player_stats.parquet": "f04616ea1afbe7c0a5d5e2708386dacfbf999f62af15b45a4dc3e8e8e93abae4",
+    "outputs/p5/raw/player_stats.parquet": "4f05a9c5c6df6cc91647365c569c04707ce8c54b547b2ffdb7fe60647e0751df",
+    "outputs/p5/raw/stats_player_week_2025.parquet": "2a461becaa9adb3c93a3074a3a31f1e960162a50163371a2d34e28393b5fff10",
+    "outputs/p5/raw/stats_player_week_2026.parquet": "3568803029fcb57997e6e75a4779113b15269dbbd48a021d4efa3da9fcdd60b2",
+}
 DROP_RATE_LIMIT = 0.02
 SCALES = {
     "attempts": 7.919426873056551,
@@ -159,6 +168,12 @@ def assert_pins(
     listing = charts / "SHA256SUMS"
     if not listing.is_file() or hashlib.sha256(listing.read_bytes()).hexdigest() != DEPTH_DIR_SHA256:
         raise PinError("depth dir hash mismatch")
+    if not SCHEDULE_PATH.is_file() or _sha(SCHEDULE_PATH) != SCHEDULE_SHA256:
+        raise PinError("schedule hash mismatch")
+    for relative, digest in PLAYER_STAT_FILES.items():
+        path = ROOT / relative
+        if not path.is_file() or _sha(path) != digest:
+            raise PinError(f"player stats hash mismatch: {relative}")
 
 
 def _gated(row) -> list[str]:
@@ -204,6 +219,7 @@ def score_prepared(
     state: dict | None = None,
     rates: dict | None = None,
     noise: dict | None = None,
+    full_schedule: pd.DataFrame | None = None,
 ) -> dict:
     """Score one slate. Charts come only from ``load_pinned_depth_charts``.
 
@@ -217,7 +233,8 @@ def score_prepared(
     state = {} if state is None else state
     rates = {"pass_rate": 0.58, "sack_rate": 0.06} if rates is None else rates
     cuts = {}
-    regular = games[games["game_type"].astype(str).eq("REG")]
+    clock = games if full_schedule is None else full_schedule
+    regular = clock[clock["game_type"].astype(str).eq("REG")]
     for (season, week), part in regular.groupby(["season", "week"]):
         cuts[(int(season), int(week))] = pd.to_datetime(part["kickoff_et"], utc=True).min()
     actual_index = {}
@@ -329,6 +346,7 @@ def score_prepared(
         "high": high,
         "call": _call(mean, low, high, void),
         "quarterbacks": identified["home_qb"].astype(str).to_dict(),
+        "cutoffs": cuts,
     }
 
 
@@ -357,6 +375,37 @@ def _report(result: dict) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _require(path: Path, digest: str, label: str) -> None:
+    if not path.is_file() or _sha(path) != digest:
+        raise PinError(f"{label} hash mismatch")
+
+
+def load_pinned_schedule() -> pd.DataFrame:
+    """The committed schedule. Kickoffs are parsed here. ``_schedule`` is not called."""
+    _require(SCHEDULE_PATH, SCHEDULE_SHA256, "schedule")
+    games = pd.read_parquet(SCHEDULE_PATH)
+    kicks = []
+    for rec in games.itertuples(index=False):
+        kick, _filled = parse_wall_kickoff(rec.gameday, rec.gametime)
+        kicks.append(kick)
+    games = games.copy()
+    games["kickoff_et"] = kicks
+    games["game_id"] = games["game_id"].astype(str)
+    return games.dropna(subset=["kickoff_et"])
+
+
+def load_pinned_player_stats() -> pd.DataFrame:
+    """The committed player-stat parquet. Raw files are checked and not rewritten."""
+    for relative, digest in PLAYER_STAT_FILES.items():
+        _require(ROOT / relative, digest, f"player stats {relative}")
+    return pd.read_parquet(ROOT / "outputs" / "p5" / "player_stats.parquet")
+
+
+def load_pinned_inputs() -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Schedule and player stats for P6. No cache, no download, and no write-back."""
+    return load_pinned_schedule(), load_pinned_player_stats()
+
+
 def score(publish_dir: Path | None = None) -> dict:
     """Score P6. Pins are checked before any chart load or simulation.
 
@@ -374,21 +423,18 @@ def score(publish_dir: Path | None = None) -> dict:
         _featured,
         _post_state,
         _rate_asof,
-        _schedule,
         _team_rates,
-        load_player_stats,
     )
     from .simulate import simulate_game
 
     charts = skill_roster.load_pinned_depth_charts()
     eligible = pd.read_csv(ELIGIBLE)
-    schedule = _schedule()
+    schedule, stats = load_pinned_inputs()
     schedule["season"] = schedule["season"].astype(int)
     schedule["week"] = schedule["week"].astype(int)
     available = {int(path.stem) for path in (DERIVED / "pbp_model").glob("*.parquet")}
     years = {year for year in range(2015, int(eligible["season"].max()) + 1) if year in available}
     featured, _identified = _featured(schedule, charts, years)
-    stats, _pins = load_player_stats()
     panel = _attach_games(stats, schedule)
     state = _asof_index(_post_state(panel))
     rate_index = _team_rates(panel)
@@ -407,6 +453,7 @@ def score(publish_dir: Path | None = None) -> dict:
     result = score_prepared(
         games, panel, eligible, history, scores_from_schedule(schedule), _simulate,
         state=state, rates=lambda team, cutoff: _rate_asof(rate_index, team, cutoff), noise=NOISE_SCALES,
+        full_schedule=schedule,
     )
     if publish_dir is not None:
         publish(Path(publish_dir), result["rows"], _report(result), P3_MANIFEST, PREREG)
