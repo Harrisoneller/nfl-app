@@ -11,6 +11,7 @@ import asyncio
 import math
 import random
 from collections import Counter, defaultdict
+from datetime import datetime, timedelta, timezone
 from typing import Any
 
 import pandas as pd
@@ -876,7 +877,8 @@ async def _season_schedule(season: int, db: Session | None = None) -> pd.DataFra
 async def predict_week(db: Session, season: int, week: int | None = None) -> dict[str, Any]:
     """Predictions for every game in the given week.
 
-    If `week` is None, picks the next upcoming week (lowest week with unplayed games).
+    If `week` is None, picks the current regular-season week (see
+    `_next_unplayed_reg_week`). A fully final season returns no week.
     Cached so the home-page hero isn't racing an 8–20s cold compute.
     """
     cache_key = week_predictions_cache_key(season, week)
@@ -905,11 +907,12 @@ async def _predict_week_uncached(
         return {"season": season, "week": None, "games": []}
 
     if week is None:
-        # First week with at least one unplayed game
-        unplayed = sched[sched["home_score"].isna() | sched["away_score"].isna()]
-        if len(unplayed) == 0:
+        # Same rule as /predictions/week-slate. A fully final season has no
+        # upcoming week — do not replay the last week as if it were current.
+        now = _as_utc_ts(None)
+        week = _next_unplayed_reg_week(sched, now=now)
+        if week is None or not _reg_week_is_open(sched, week, now=now):
             return {"season": season, "week": None, "games": []}
-        week = int(unplayed["week"].min())
 
     ratings = elo_service.current_ratings(db, season=season) or elo_service.current_ratings(db)
     # Pull team scoring tendencies once for the season; fall back to previous if empty.
@@ -1052,31 +1055,134 @@ def _reg_weeks_from_db(db: Session, season: int) -> list[dict[str, int]]:
     return [{"week": int(w), "games": int(n)} for w, n in rows if w is not None]
 
 
-def _reg_weeks_from_sched(sched: pd.DataFrame | None) -> list[dict[str, int]]:
+#: How long after kickoff a scoreless game still keeps its week "current".
+#: An NFL game runs a bit over three hours. Five hours covers Monday night
+#: without holding the finished week through Tuesday, which is when the board
+#: should show the week about to be played. Posted lines for a later week do
+#: not pull the default forward while this window is still open.
+_WEEK_END_GRACE = timedelta(hours=5)
+
+
+def _as_utc_ts(now: datetime | None) -> datetime:
+    ts = now or datetime.now(timezone.utc)
+    if ts.tzinfo is None:
+        return ts.replace(tzinfo=timezone.utc)
+    return ts.astimezone(timezone.utc)
+
+
+def _reg_frame(sched: pd.DataFrame | None) -> pd.DataFrame | None:
     if sched is None or len(sched) == 0 or "week" not in sched.columns:
-        return []
+        return None
     games = sched
     if "game_type" in games.columns:
         games = games[games["game_type"].astype(str).str.upper() == "REG"]
     if len(games) == 0:
+        return None
+    return games
+
+
+def _score_missing(value: Any) -> bool:
+    if value is None:
+        return True
+    try:
+        return bool(pd.isna(value))
+    except (TypeError, ValueError):
+        return False
+
+
+def _kickoff_utc(row: pd.Series) -> datetime | None:
+    """Kickoff as UTC. Prefers an ISO start_time, then Eastern gameday/gametime."""
+    start = row.get("start_time") if hasattr(row, "get") else None
+    if isinstance(start, pd.Timestamp):
+        start = start.to_pydatetime()
+    if isinstance(start, datetime):
+        return start if start.tzinfo is not None else start.replace(tzinfo=timezone.utc)
+    if isinstance(start, str) and start.strip():
+        try:
+            parsed = datetime.fromisoformat(start.replace("Z", "+00:00"))
+        except ValueError:
+            parsed = None
+        if parsed is not None:
+            return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+    gameday = row.get("gameday") if hasattr(row, "get") else None
+    if _score_missing(gameday) or not str(gameday or "").strip():
+        return None
+    from .scores_service import _parse_kickoff
+
+    gametime = row.get("gametime") if hasattr(row, "get") else None
+    if _score_missing(gametime):
+        gametime = None
+    return _parse_kickoff(gameday, gametime or "13:00")
+
+
+def _game_is_open(row: pd.Series, now: datetime) -> bool:
+    """True while the game still belongs on the current-week board.
+
+    A final score closes it immediately. A blank score closes it only after
+    kickoff plus a game-length grace, so a missing Monday result cannot pin
+    the board on a week that is already over. With no kickoff at all, a blank
+    score stays open — dropping the game would skip a week we cannot place.
+    """
+    if not _score_missing(row.get("home_score")) and not _score_missing(row.get("away_score")):
+        return False
+    kick = _kickoff_utc(row)
+    if kick is None:
+        return True
+    return now <= kick + _WEEK_END_GRACE
+
+
+def _reg_week_is_open(sched: pd.DataFrame | None, week: int, now: datetime | None = None) -> bool:
+    games = _reg_frame(sched)
+    if games is None:
+        return False
+    group = games[games["week"] == week]
+    if len(group) == 0:
+        return False
+    ts = _as_utc_ts(now)
+    return any(_game_is_open(row, ts) for _, row in group.iterrows())
+
+
+def _reg_weeks_from_sched(sched: pd.DataFrame | None) -> list[dict[str, int]]:
+    games = _reg_frame(sched)
+    if games is None:
         return []
     counts = games.groupby("week").size().sort_index()
     return [{"week": int(w), "games": int(n)} for w, n in counts.items() if pd.notna(w)]
 
 
-def _next_unplayed_reg_week(sched: pd.DataFrame | None) -> int | None:
-    """Lowest REG week with an unplayed game; last REG week if the slate is final."""
-    if sched is None or len(sched) == 0 or "week" not in sched.columns:
+def _slate_week_menu(
+    sched: pd.DataFrame | None, db_weeks: list[dict[str, int]],
+) -> list[dict[str, int]]:
+    """Week pills for the slate.
+
+    The games table stores an ESPN row and an nflverse row for the same
+    matchup, so a raw ``COUNT(*)`` says week 12 has 32 games. The schedule
+    frame is already one row per matchup. Use that. Fall back to the table
+    counts only when the schedule could not be loaded.
+    """
+    return _reg_weeks_from_sched(sched) or db_weeks
+
+
+def _next_unplayed_reg_week(
+    sched: pd.DataFrame | None, now: datetime | None = None,
+) -> int | None:
+    """The regular-season week a user means by "this week".
+
+    The earliest REG week that still has a game to play: no final score yet,
+    and kickoff (when we know it) is not more than a game-length grace in the
+    past. Sunday of an in-progress week stays on that week — including when
+    the next week's markets are already posted. The board moves on after the
+    last game, not two days later, and a blank score cannot hold it there.
+    The last REG week is returned once the season is fully final.
+    """
+    games = _reg_frame(sched)
+    if games is None:
         return None
-    games = sched
-    if "game_type" in games.columns:
-        games = games[games["game_type"].astype(str).str.upper() == "REG"]
-    if len(games) == 0:
-        return None
-    unplayed = games[games["home_score"].isna() | games["away_score"].isna()]
-    if len(unplayed) == 0:
-        return int(games["week"].max())
-    return int(unplayed["week"].min())
+    ts = _as_utc_ts(now)
+    for week, group in games.groupby("week", sort=True):
+        if any(_game_is_open(row, ts) for _, row in group.iterrows()):
+            return int(week)
+    return int(games["week"].max())
 
 
 def _flatten_slate_game(g: dict[str, Any]) -> dict[str, Any]:
@@ -1136,13 +1242,15 @@ async def week_slate(
 ) -> dict[str, Any]:
     """Weekly rundown: model vs market for every REG game on the slate.
 
-    `week=None` resolves to the next regular-season week with unplayed games
-    (skips preseason / playoff weeks so the board is never an empty REG filter
-    of a POST week number).
+    `week=None` resolves to the current regular-season week: the earliest one
+    that still has a game to play. It stays there through Sunday and Monday,
+    then advances after the last game (even if that score never landed).
+    Preseason and playoff weeks are skipped so the board is never an empty
+    REG filter of a POST week number.
     """
     season = season or current_or_upcoming_season()
     sched = await _season_schedule(season, db=db)
-    weeks = _reg_weeks_from_db(db, season) or _reg_weeks_from_sched(sched)
+    weeks = _slate_week_menu(sched, _reg_weeks_from_db(db, season))
     resolved = week if week is not None else _next_unplayed_reg_week(sched)
     payload = await predict_week(db, season, resolved)
     games = [_flatten_slate_game(g) for g in (payload.get("games") or [])]

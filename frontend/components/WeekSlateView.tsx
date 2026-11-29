@@ -16,8 +16,8 @@ import { WinProbBar } from "@/components/predictions/WinProbBar";
  * Weekly slate — model projections vs market for every REG game this week.
  *
  * SSR passes `fallbackData` so the board paints even if the browser cannot
- * reach Railway directly. Client SWR still refreshes. Week defaults to the
- * next regular-season week with unplayed games.
+ * reach Railway directly. Client SWR still refreshes. With no `?week=`, the
+ * API picks the current NFL week (the one that still has a game to play).
  */
 export function WeekSlateView({
   fallbackData,

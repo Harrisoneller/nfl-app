@@ -73,8 +73,8 @@ export default async function HomePage() {
   // differently and conflating them hides outages.
   let predictionsFailed = false;
 
-  // No week param: the backend resolves the current/next week (first week
-  // with an unplayed game), so the whole page rolls forward on its own.
+  // No week param: the backend resolves the current week (the earliest one
+  // that still has a game to play), so the whole page rolls forward on its own.
   // Never hardcode a week here — that is how Week 1 stuck around into October.
   const [scoreboard, predictionsRaw, eloRatings, freshness] = await Promise.all([
     safe(api.scoreboard(12, { revalidate: 15 }), [], "scoreboard"),

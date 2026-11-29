@@ -32,8 +32,9 @@ async def games(
 ):
     """Predicted spread + win prob for each game in a week.
 
-    Defaults to the next upcoming week. Elo is always returned. XGBoost ML
-    predictions are off unless the caller passes include_ml=true.
+    Defaults to the current regular-season week (still has a game to play).
+    Elo is always returned. XGBoost ML predictions are off unless the caller
+    passes include_ml=true.
     """
     season = season or current_or_upcoming_season()
     base, base_budget = await request_budget_service.run_with_budget(
@@ -105,7 +106,8 @@ async def week_slate(
 ):
     """Full weekly slate: model projections vs market lines, every REG game.
 
-    Defaults to the next regular-season week with unplayed games.
+    Defaults to the current regular-season week. That is the earliest week
+    that still has a game to play, and it advances after that week's last game.
     """
     payload, budget = await request_budget_service.run_with_budget(
         budget_name="predictions.week_slate",
