@@ -178,6 +178,28 @@ def test_noise_preserves_the_team_sum():
     assert packed["qb"]["passing_yards"].std() > quiet["qb"]["passing_yards"].std()
 
 
+def test_p6_roster_keeps_only_prekickoff_rows_of_the_pinned_2026_chart():
+    path = (
+        Path(__file__).resolve().parents[2]
+        / "research" / "nfl_drive_sim" / "outputs" / "p6" / "inputs" / "depth_charts" / "2026.parquet"
+    )
+    charts = pd.read_parquet(path)
+    skill = charts[charts["pos_abb"].astype(str).str.upper().isin(["QB", "RB", "WR", "TE"])].copy()
+    skill["dt"] = pd.to_datetime(skill["dt"], utc=True)
+    team = str(skill["team"].iloc[0])
+    part = skill[skill["team"].astype(str).eq(team)]
+    stamps = sorted(part["dt"].dropna().unique())
+    kick = pd.Timestamp(stamps[len(stamps) // 2])
+    roster = _roster(charts, {}, 2026, 1, team, "REG", kick, None, kick)
+    allowed = set(part.loc[part["dt"] < kick, "gsis_id"].astype(str))
+    chosen = set(roster["player_id"].astype(str))
+    assert chosen
+    assert chosen <= allowed
+    first = part.groupby(part["gsis_id"].astype(str))["dt"].min()
+    late = set(first[first >= kick].index)
+    assert chosen.isdisjoint(late)
+
+
 def test_run_p5_roster_uses_the_prekickoff_skill_rule():
     kick = pd.Timestamp("2025-09-07 17:00", tz="UTC")
     charts = pd.DataFrame([

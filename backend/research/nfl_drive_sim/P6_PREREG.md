@@ -22,9 +22,13 @@ The 90% interval is the Webb wild cluster bootstrap in `webb_mean_interval`. Clu
 
 ## Minimum detectable effect
 
-The spread of d was not computed. No season outside 2018 was scored. Each 2018 absolute sim error is divided by that stat's scale, the scales are the sample standard deviations below, and the player-game score is the mean of those scaled errors. The sample standard deviation of that score is 0.9012058371602234. The design effect on those 6293 player-games is 1.7147017571482344. Assume player-opp-v1 has the same spread and correlation 0 with the sim error. Then sd(d) = 1.274497517401787.
+SUPERSEDED. The figures in this section are not used for any decision.
 
-The eligible set has n = 44788. SE = 0.007885921607618371. The normal 90% critical value is 1.6448536269514722. The minimum detectable |mean d| is 0.012971186758146062 scale-units. This is a normal approximation to the Webb interval, not a bootstrap of d. The call does not use the MDE as a second rule. Only n changed from the earlier draft. The 2018 spread and the design effect were not refit.
+They were computed from the pre-fix 2018 no-noise run. The inputs are the stat scales in the table below, the player-game score sample standard deviation 0.9012058371602234, the design effect 1.7147017571482344, and the 6293 player-games. The note is `outputs/p5/SUPERSEDED_no_noise_and_mde.txt`.
+
+Each 2018 absolute sim error was divided by that stat's scale, and the player-game score is the mean of those scaled errors. Assume player-opp-v1 has the same spread and correlation 0 with the sim error. Then sd(d) = 1.274497517401787.
+
+Using the current eligible n = 44788 with those superseded inputs gives SE = 0.007885921607618371 and a normal 90% minimum detectable |mean d| of 0.012971186758146062 scale-units. That number is superseded with the inputs. It is not a second rule.
 
 | stat | 2018 n | scale |
 | --- | ---: | ---: |
@@ -80,11 +84,15 @@ The noise scales in that file are the 2015-17 residual sample standard deviation
 | comp | 0.10040647946741432 |
 | cr | 0.1962787273922952 |
 
+## Known limitations
+
+No calibrated-distribution claim is made for quarterback passing lines. In the kept 2018 noise run, attempts (n = 866) have 80% coverage 0.16397228637413394 and 90% coverage 0.22055427251732102. Passing yards have 80% coverage 0.25635103926096997 and 90% coverage 0.3117782909930716. Coverage and CRPS are reported only. They are not used for decisions.
+
 ## Reported metrics
 
-Coverage and CRPS are reported. They are not the primary metric and they are not a second call. CRPS is not computed until P6 is scored.
+Coverage and CRPS are reported only. They are not the primary metric, they are not a second call, and they are not used for decisions. CRPS is not computed until P6 is scored.
 
-The 2018 dev file `outputs/p5/dev_2018_player.csv` has no 0.25 or 0.75 quantile. Its central 50% below is the linear interpolation of the saved quantile grid. Its 80% and 90% intervals are the stored q10-q90 and q05-q95. That file was built before the `_lookup` timestamp fix, so its gated counts are not the counts in the noise rerun.
+SUPERSEDED. The no-noise table below is not used for any decision. `outputs/p5/dev_2018_player.csv` has no 0.25 or 0.75 quantile. Its central 50% is the linear interpolation of the saved quantile grid. Its 80% and 90% intervals are the stored q10-q90 and q05-q95. The file was built before the `_lookup` timestamp fix. It was not regenerated. The same superseded label covers `outputs/p5/dev_2018_metrics.json` and `outputs/p5/dev_2018_report.md`. See `outputs/p5/SUPERSEDED_no_noise_and_mde.txt`.
 
 | stat | n | 50% | 80% | 90% |
 | --- | ---: | ---: | ---: | ---: |
@@ -106,7 +114,7 @@ The 2018 dev file `outputs/p5/dev_2018_player.csv` has no 0.25 or 0.75 quantile.
 | rushing_yards | 1392 | 0.4209770114942529 | 0.7449712643678161 | 0.8347701149425287 | 26.62572125504072 |
 | receiving_yards | 4849 | 0.4402969684471025 | 0.7541761187873789 | 0.8583213033615178 | 20.022916915636305 |
 
-An earlier noise run dropped 63 games because a noisy share vector could clip to zero and leave plays unallocated. That output was not kept. The allocator now restores the pre-noise weights on those draws. The scales were not changed. This table is the rerun after that fix.
+The first 2018 noise run dropped 63 games because a noisy share vector could clip to zero and leave plays unallocated. That output is superseded and is not used for any decision. The original bytes were not still on disk, so the file was regenerated with the pre-fix allocator, the same seeds, and the same scales. It is `outputs/p5/dev_2018_noise_coverage_SUPERSEDED_run1.json`, labeled REGENERATED. Its sha256 is in `outputs/p5/dev_2018_noise_coverage_SUPERSEDED_run1_NOTE.txt`. The allocator now restores the pre-noise weights on those draws. The scales were not changed. The table above is the rerun after that fix.
 
 ## Roster coverage
 
@@ -125,6 +133,8 @@ On the depth charts below, every regular-season team-game in an eligible season 
 | 2025 | 544 | 544 |
 | 2026 | 302 | 302 |
 
+The 2026 count is 302 team-games through week 11.
+
 | chart | sha256 |
 | --- | --- |
 | 2015 | `7a3e6d83c47bc77459725d4f1e6f5b80dd98f30087a8d69fba904870e8494fcb` |
@@ -140,7 +150,31 @@ On the depth charts below, every regular-season team-game in an eligible season 
 | 2025 | `58dcc005d14abb027f650d73e13fdfb995eee7a3339e26adc6b8a1e0e6309f39` |
 | 2026 | `ff2ea211a809746d0fc71c102c1f379ff9622ed32fa13799fb319b6c3564c08a` |
 
-Charts for 2015 through 2025 match the lines already in the P3 manifest. The 2026 snapshot file has moved since that manifest was written. The coverage count above uses this 2026 file.
+The chart bytes are `outputs/p6/inputs/depth_charts/`. `SHA256SUMS` lists each parquet. The directory hash is the SHA-256 of those `SHA256SUMS` bytes: `abc6177dfc016689d59a6374dbe068f8347bde30634296cff46ae6e6a524835a`. `DIRECTORY_SHA256` records that result and is not part of the hashed listing.
+
+Charts for 2015 through 2025 match the P3 manifest. The 2026 file does not. The P3 manifest line is `f338cbdc10f11db907b592116f6aab5f28525fd8716111b8ebf094408980ddae`. The week-12 freeze sidecar is `6812a129ab717ea1e9e02381e81eaf3f07c0e4ddc22a846d1a5f398e70bd04ae`. The coverage file is `ff2ea211a809746d0fc71c102c1f379ff9622ed32fa13799fb319b6c3564c08a`.
+
+Those are three pulls of the same public nflverse depth-chart file, not a local rewrite. The week-12 sidecar and the coverage file have the same columns. The week-12 file has 838832 rows, 10144 team snapshots, and a latest `dt` of 2026-11-25T07:01:54Z. The coverage file has 860213 rows, 10432 team snapshots, and a latest `dt` of 2026-11-29T07:01:16Z. The P3 bytes are not on this machine; only that recorded hash is. The coverage count uses `ff2ea211`.
+
+P6 rosters read that file through `skill_roster`. A snapshot row is used only when its `dt` is strictly before kickoff. A row at or after kickoff is out. `test_p6_roster_keeps_only_prekickoff_rows_of_the_pinned_2026_chart` checks that on these bytes.
+
+## Pinned inputs
+
+Mutable inputs are pinned by the bytes in the repo or by a sidecar. The noise scales are not changed.
+
+| input | where | sha256 |
+| --- | --- | --- |
+| noise config | `player_layer_config.py` | `d535c987fe5f9cb1b3e2a2d5fbf2563bf490c4b310724896a11ff4c35acb21e6` |
+| eligible set | `outputs/p5/eligible_player_games.csv` | `9ba913512e13f41db49be7340520ff68d2683f5d6a6c98d3fdc76333c4f2d181` |
+| kept noise coverage | `outputs/p5/dev_2018_noise_coverage.json` | `0b0ea330f9cf8cb3f6eaa4f921052c89c7d8d2606d1cae5993bba4edaf99e7ba` |
+| player stats | `outputs/p5/player_stats.parquet` | `f04616ea1afbe7c0a5d5e2708386dacfbf999f62af15b45a4dc3e8e8e93abae4` |
+| raw player stats | `outputs/p5/raw/player_stats.parquet` | `4f05a9c5c6df6cc91647365c569c04707ce8c54b547b2ffdb7fe60647e0751df` |
+| 2025 weekly stats | `outputs/p5/raw/stats_player_week_2025.parquet` | `2a461becaa9adb3c93a3074a3a31f1e960162a50163371a2d34e28393b5fff10` |
+| 2026 weekly stats | `outputs/p5/raw/stats_player_week_2026.parquet` | `3568803029fcb57997e6e75a4779113b15269dbbd48a021d4efa3da9fcdd60b2` |
+| schedule used for the coverage run | `outputs/totals/freezes/2026_w12_20261125T2000_update_sidecar/games.parquet` | `255e7c524e53d66ce8cf1cdfe0d5a2ec21d8241d2e4393e918b26012b8e8ba1b` |
+| depth charts 2015-2026 | `outputs/p6/inputs/depth_charts/` | directory `abc6177dfc016689d59a6374dbe068f8347bde30634296cff46ae6e6a524835a` |
+
+Derived play and card files stay at the hashes already in `outputs/p3/manifest.sha256`. `sim_config.py` stays at `f60cd566e06e87f66d000f8ec8f3afc4bd4e3b8ed91711374c005fe0e3be7ecb`.
 
 ## Outputs
 

@@ -703,6 +703,9 @@ def _write_manifest() -> None:
         "dev_2018_metrics.json",
         "dev_2018_report.md",
         "dev_2018_noise_coverage.json",
+        "dev_2018_noise_coverage_SUPERSEDED_run1.json",
+        "dev_2018_noise_coverage_SUPERSEDED_run1_NOTE.txt",
+        "SUPERSEDED_no_noise_and_mde.txt",
         "player_stats.parquet",
     ]
     lines = [locked]
