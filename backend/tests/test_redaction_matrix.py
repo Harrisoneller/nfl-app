@@ -87,11 +87,19 @@ def test_structlog_event_and_exc(capsys):
 
 def test_sentry_event_scrub():
     import sentry_sdk
+    from sentry_sdk.integrations.logging import LoggingIntegration
     events = []
     class T(sentry_sdk.transport.Transport):
         def capture_envelope(self, env):
             events.append(env.serialize().decode("utf-8", "replace"))
-    sentry_sdk.init(dsn="https://a@b.invalid/1", transport=T(), default_integrations=True)
+    # sentry-sdk 3 does not turn log records into events unless event_level
+    # is set. The scrub still has to run on the envelope when it does.
+    sentry_sdk.init(
+        dsn="https://a@b.invalid/1",
+        transport=T(),
+        default_integrations=True,
+        integrations=[LoggingIntegration(event_level=logging.ERROR)],
+    )
     lc.install_http_secret_redaction()
     try: raise RuntimeError(URL)
     except RuntimeError: logging.getLogger("x").exception("boom")
