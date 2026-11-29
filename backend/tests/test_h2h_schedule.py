@@ -12,6 +12,7 @@ from datetime import UTC, datetime
 import pandas as pd
 import pytest
 
+from app.adapters.data import nfl_data_py_adapter as adapter_mod
 from app.adapters.data import nflverse_stats
 from app.adapters.data.nfl_data_py_adapter import NflDataPyAdapter, nfl
 from app.services import betting_service, h2h_service
@@ -274,19 +275,34 @@ async def test_schedules_df_reads_the_release_for_a_prior_season(monkeypatch):
 
 
 @pytest.mark.asyncio
-async def test_schedules_df_falls_back_only_when_the_release_is_missing(monkeypatch):
+async def test_schedules_df_does_not_call_habitatring_when_the_release_is_missing(
+    monkeypatch, tmp_path,
+):
+    """A missing release used to download habitatring. It must not."""
+    warnings: list[str] = []
+
     def _missing():
         return None
 
     def _legacy(years):
-        assert years == [2024]
-        return pd.DataFrame([{"season": 2024, "game_id": "legacy-only", "home_team": "DAL"}])
+        raise AssertionError(f"habitatring import_schedules({years}) must not run")
 
     monkeypatch.setattr(nflverse_stats, "load_schedules", _missing)
     monkeypatch.setattr(nfl, "import_schedules", _legacy)
+    monkeypatch.setattr(adapter_mod, "_last_good_schedules", None)
+    monkeypatch.setattr(adapter_mod, "_last_schedule_source_id", None)
+    monkeypatch.setattr(
+        adapter_mod, "_schedule_cache_path", lambda: tmp_path / "schedules_release.csv",
+    )
+    monkeypatch.setattr(
+        adapter_mod.log, "warning", lambda event, **_kw: warnings.append(event),
+    )
+    adapter_mod._recent_failures.pop("schedules_release:", None)
+    adapter_mod._cooldown_until.pop("schedules_release:", None)
+
     df = await NflDataPyAdapter().schedules_df(2024)
-    assert df is not None
-    assert list(df["game_id"]) == ["legacy-only"]
+    assert df is not None and len(df) == 0
+    assert "schedules_release_empty" in warnings
 
 
 @pytest.mark.asyncio

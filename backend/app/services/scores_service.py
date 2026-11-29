@@ -2,7 +2,7 @@
 
 Two ingestion paths:
 1. ESPN live scoreboard → for today's in-progress / upcoming games
-2. nfl-data-py `import_schedules(season)` → for historical season schedules
+2. nflverse release ``schedules/games.csv`` → for historical season schedules
 
 Both feed the same `games` table. ESPN events use ESPN ids; nfl-data-py
 games use their `game_id` (e.g. '2024_01_PHI_GB') as the primary key.
@@ -242,13 +242,15 @@ async def refresh_scoreboard(db: Session, *, force: bool = False) -> int | dict[
 
 
 async def refresh_season_schedule(db: Session, season: int) -> int:
-    """Pull a full season's schedule from nfl-data-py and upsert.
+    """Pull a full season's schedule from the nflverse release and upsert.
 
     Each game commits on its own. An identical row is not written again, and
-    a failure rolls back only that game.
+    a failure rolls back only that game. Zero rows is a warning: a quiet
+    empty used to look like a successful derive.
     """
     rows = await _nfl_data.schedules(season)
     if not rows:
+        log.warning("season_schedule_empty", season=season, games=0)
         return 0
     n = 0
     written = 0
