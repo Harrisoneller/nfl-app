@@ -57,6 +57,13 @@ SEASON_TYPES = (2, 3)
 #: scheduled kickoff we know about (early lines, a rescheduled game).
 _DATE_SLACK = timedelta(days=2)
 
+#: How long after a week's last kickoff that week is still "this week".
+#: The bound is the kickoff, not the final whistle. Five hours covers Monday
+#: night. It does not keep Tuesday on the week that already ended — a Tuesday
+#: viewer means the week about to be played. Date assignment still uses the
+#: wider ``_DATE_SLACK`` so a game near the boundary is not dropped.
+_CURRENT_WEEK_GRACE = timedelta(hours=5)
+
 
 @dataclass(frozen=True)
 class WeekBounds:
@@ -146,7 +153,7 @@ class WeekIndex:
             return None
         ts = _as_utc(now or datetime.now(timezone.utc))
         for wk in self.weeks:
-            if ts <= self.bounds[wk].end + _DATE_SLACK:
+            if ts <= self.bounds[wk].end + _CURRENT_WEEK_GRACE:
                 return wk
         return self.weeks[-1]
 

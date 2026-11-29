@@ -10,7 +10,7 @@ export const maxDuration = 60;
 export const metadata: Metadata = {
   title: "Week slate",
   description:
-    "Model projections vs market lines for every NFL matchup this week. Defaults to the next regular-season week.",
+    "Model projections vs market lines for every NFL matchup this week. Defaults to the current NFL week.",
 };
 
 /**

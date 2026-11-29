@@ -128,6 +128,16 @@ def test_current_week_after_the_season_is_the_last_week():
     assert idx.current_week(datetime(2026, 2, 1, 12, tzinfo=U)) == 4
 
 
+def test_current_week_advances_after_the_last_game():
+    """The week's end bound is the last kickoff. Stay through Monday night,
+    then Tuesday shows the week about to be played — not two days later."""
+    idx = _index()
+    # Week 1's last kickoff is 2025-09-08 23:00 UTC. Still that week an hour in.
+    assert idx.current_week(datetime(2025, 9, 9, 1, tzinfo=U)) == 1
+    # Tuesday afternoon is the next week.
+    assert idx.current_week(datetime(2025, 9, 9, 16, tzinfo=U)) == 2
+
+
 # --------------------------------------------------------------------------- #
 # Degraded mode
 # --------------------------------------------------------------------------- #

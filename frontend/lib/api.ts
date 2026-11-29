@@ -1731,8 +1731,6 @@ export const api = {
   getTeamRoster: (id: string) => req<Player[]>(`/teams/${id}/roster`),
   getTeamSchedule: (id: string, season?: number) =>
     req<Game[]>(`/teams/${id}/schedule${season ? `?season=${season}` : ""}`),
-  getTeamStats: (id: string, season = 2024) =>
-    req<Record<string, unknown>>(`/teams/${id}/stats?season=${season}`),
   getTeamProfile: (id: string, season?: number) =>
     req<TeamProfile>(`/teams/${id}/profile${season ? `?season=${season}` : ""}`),
   getTeamTrend: (id: string, metric: string, start?: number, end?: number) => {
@@ -1758,8 +1756,6 @@ export const api = {
     return req<Player[]>(`/players?${p.toString()}`);
   },
   getPlayer: (id: string) => req<Player>(`/players/${id}`),
-  getPlayerStats: (id: string, season = 2024) =>
-    req<Record<string, unknown>>(`/players/${id}/stats?season=${season}`),
   getPlayerProfile: (id: string, season?: number) =>
     req<PlayerProfile>(`/players/${id}/profile${season ? `?season=${season}` : ""}`),
   getPlayerGamelog: (id: string, season?: number) =>
