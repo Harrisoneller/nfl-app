@@ -17,10 +17,14 @@ from research.nfl_drive_sim.run_p5 import _lookup, _roster
 from research.nfl_drive_sim.run_p6 import (
     PER_PLAYER_NAME,
     REPORT_NAME,
+    PinError,
+    assert_pins,
     depth_charts,
     publish,
     replay_one,
     roster,
+    score,
+    score_prepared,
 )
 from research.nfl_drive_sim.skill_roster import (
     PinnedChartError,
@@ -259,6 +263,121 @@ def test_a_tampered_pinned_chart_fails_the_hash_check(tmp_path):
     target.write_bytes(raw)
     with pytest.raises(PinnedChartError, match="2015.parquet"):
         load_pinned_depth_charts(dest)
+
+
+def _synthetic_slate():
+    kick = pd.Timestamp("2017-09-10 17:00", tz="UTC")
+    games = pd.DataFrame([{
+        "game_id": "g1", "season": 2017, "week": 1, "game_type": "REG",
+        "kickoff_et": kick, "home_team": "HOM", "away_team": "AWY",
+        "home_score": 24, "away_score": 17,
+    }])
+    rows = []
+    for team, qb, rb in (("HOM", "qb-h", "rb-h"), ("AWY", "qb-a", "rb-a")):
+        rows.append({
+            "season": 2017, "week": 1, "club_code": team, "game_type": "REG",
+            "gsis_id": qb, "position": "QB", "depth_team": 1,
+        })
+        rows.append({
+            "season": 2017, "week": 1, "club_code": team, "game_type": "REG",
+            "gsis_id": rb, "position": "RB", "depth_team": 1,
+        })
+    charts = pd.DataFrame(rows)
+    eligible = pd.DataFrame([{
+        "player_id": "qb-h", "game_id": "g1", "season": 2017, "week": 1,
+        "team": "HOM", "position": "QB", "prior_games": 3,
+        "att_ok": 1, "car_ok": 0, "tgt_ok": 0,
+    }])
+    panel = pd.DataFrame([{
+        "player_id": "qb-h", "game_id": "g1", "position": "QB", "team": "HOM",
+        "season": 2017, "week": 1, "attempts": 30, "completions": 20, "passing_yards": 210,
+        "carries": 0, "rushing_yards": 0, "targets": 0, "receptions": 0, "receiving_yards": 0,
+    }])
+    history, team_scores = _history()
+
+    def simulate(_game_id):
+        return {
+            "home_plays": np.full(8, 60),
+            "away_plays": np.full(8, 55),
+            "margin": np.full(8, 6.0),
+            "total": np.full(8, 44.0),
+        }
+
+    return games, panel, eligible, history, team_scores, charts, simulate
+
+
+def test_p6_scoring_path_assigns_quarterbacks_without_the_cache(monkeypatch):
+    import urllib.request
+
+    from research.nfl_drive_sim import p3_features
+    from research.nfl_drive_sim import skill_roster as charts_module
+
+    hits = []
+    games, panel, eligible, history, team_scores, charts, simulate = _synthetic_slate()
+
+    def cached(*_args, **_kwargs):
+        hits.append("cache")
+        raise AssertionError("P6 called the cache depth-chart loader")
+
+    def pinned(*_args, **_kwargs):
+        hits.append("pinned")
+        return charts
+
+    def urlopen(*_args, **_kwargs):
+        hits.append("net")
+        raise AssertionError("P6 downloaded a file")
+
+    monkeypatch.setattr(p3_features, "_depth_charts", cached)
+    monkeypatch.setattr(charts_module, "load_pinned_depth_charts", pinned)
+    monkeypatch.setattr(urllib.request, "urlopen", urlopen)
+    cache = Path(__file__).resolve().parents[2] / "research" / "nfl_drive_sim" / ".cache"
+    mode = cache.stat().st_mode if cache.exists() else None
+    if mode is not None:
+        cache.chmod(0)
+    try:
+        result = score_prepared(games, panel, eligible, history, team_scores, simulate)
+    finally:
+        if mode is not None:
+            cache.chmod(mode)
+    assert "cache" not in hits
+    assert "net" not in hits
+    assert "pinned" in hits
+    assert result["quarterbacks"]["g1"] == "qb-h"
+    assert result["n_games"] == 1
+
+
+def test_each_hash_guard_aborts(tmp_path):
+    prereg = Path(__file__).resolve().parents[2] / "research" / "nfl_drive_sim" / "P6_PREREG.md"
+    eligible = Path(__file__).resolve().parents[2] / "research" / "nfl_drive_sim" / "outputs" / "p5" / "eligible_player_games.csv"
+    config = Path(__file__).resolve().parents[2] / "research" / "nfl_drive_sim" / "player_layer_config.py"
+    bad_prereg = tmp_path / "P6_PREREG.md"
+    bad_prereg.write_bytes(prereg.read_bytes() + b"\n")
+    with pytest.raises(PinError, match="P6_PREREG"):
+        assert_pins(prereg=bad_prereg)
+    bad_eligible = tmp_path / "eligible.csv"
+    bad_eligible.write_text(eligible.read_text() + "x,g,1,1,H,QB,2,1,0,0\n")
+    with pytest.raises(PinError, match="eligible"):
+        assert_pins(eligible=bad_eligible)
+    bad_config = tmp_path / "player_layer_config.py"
+    bad_config.write_bytes(config.read_bytes() + b"\n")
+    with pytest.raises(PinError, match="noise"):
+        assert_pins(config=bad_config)
+    bad_charts = tmp_path / "depth_charts"
+    bad_charts.mkdir()
+    (bad_charts / "SHA256SUMS").write_text("abc  2015.parquet\n")
+    with pytest.raises(PinError, match="depth"):
+        assert_pins(depth_dir=bad_charts)
+
+
+def test_score_aborts_before_the_slate_when_a_pin_fails(monkeypatch, tmp_path):
+    bad = tmp_path / "P6_PREREG.md"
+    bad.write_text("not the locked text\n")
+    monkeypatch.setattr("research.nfl_drive_sim.run_p6.PREREG", bad)
+    called = []
+    monkeypatch.setattr("research.nfl_drive_sim.run_p6.score_prepared", lambda *args, **kwargs: called.append(1))
+    with pytest.raises(PinError):
+        score()
+    assert called == []
 
 
 def test_run_p5_roster_uses_the_prekickoff_skill_rule():

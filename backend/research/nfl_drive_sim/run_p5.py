@@ -325,8 +325,9 @@ def _cluster_se(values: np.ndarray, clusters: np.ndarray) -> tuple[float, float,
     return sd, se, (se / iid) ** 2
 
 
-def _featured(schedule: pd.DataFrame) -> pd.DataFrame:
-    seasons = {2015, 2016, 2017, 2018}
+def _featured(schedule: pd.DataFrame, depth_charts: pd.DataFrame | None = None, seasons: set[int] | None = None):
+    if seasons is None:
+        seasons = {2015, 2016, 2017, 2018}
     plays = pd.concat(
         [pd.read_parquet(DERIVED / "pbp_model" / f"{season}.parquet") for season in sorted(seasons)],
         ignore_index=True,
@@ -335,7 +336,8 @@ def _featured(schedule: pd.DataFrame) -> pd.DataFrame:
     print("building 2015-2018 drives", flush=True)
     drives = build_drive_table(plays, games).drives
     print("assigning quarterbacks", flush=True)
-    identified = assign_quarterbacks(games, _depth_charts())
+    charts = _depth_charts() if depth_charts is None else depth_charts
+    identified = assign_quarterbacks(games, charts)
     team_rows = team_game_table(plays, drives, games)
     home = identified[["game_id", "home_qb"]].rename(columns={"home_qb": "qb_id"})
     home["is_home"] = 1.0
