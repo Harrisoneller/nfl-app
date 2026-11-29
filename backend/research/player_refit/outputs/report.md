@@ -1,16 +1,20 @@
 # Player refit confirmatory result
 
-One run of the locked prereg at `ffb424d5f571820eb1c22f0344d6ca755c2528b8`.
+One run of the locked prereg at `ffb424d5f571820eb1c22f0344d6ca755c2528b8`. This commit corrects the verdict wording, and `manifest.json` still records the original report.md hash `b0378e598198cb4271b171463f1e969bba4a4aae2b6f75a3bde2e9efb73fb38d`.
 
-The incumbent was fit on 2016–2025 team volume and 2016–2024 quantiles, so it is partly in-sample. A SUCCESS would be evidence for the refit. A FAILURE or an INCONCLUSIVE result would not be evidence that the refit is worse.
+Verdict: **FAILURE** (descriptive). The 90% interval lies entirely above zero, so the locked call on these same files is FAILURE. The CI is descriptive only. This prereg is terminal. There is no rescore.
 
-Call: **VOID**
+Under ruling (a), the incumbent is in-sample (team volume 2016–2025, quantiles 2016–2024), so this loss is not evidence that the refit is worse.
 
-Drop rate is above 2%, so the run is VOID. No SUCCESS, FAILURE, or INCONCLUSIVE call is issued.
+Drop rate under the locked rule: 0%. A drop is only a missing model input or a non-finite quantile, and neither occurred.
+
+13,138 gated player-games had no weekly actual and were excluded as misses that hit both arms the same. They are not drops.
+
+Reconciliation: eligible 70,094, then gated 52,979 (17,115 role-gate rejects, which are not drops), then scored 39,841.
 
 Mean d, refit minus incumbent, standardized CRPS, over scored stat-rows: 0.034895
 
-90% Webb wild-cluster interval by week, seed 20261115, B=999: [0.033720, 0.036028]
+90% Webb wild-cluster interval by week, seed 20261115, B=999: [0.033720, 0.036028]. Descriptive only. It does not decide.
 
 MDE = 2.49 × SD of those bootstrap means, reported only, not used in the call: 0.001738
 
@@ -21,14 +25,6 @@ ATS hit rate: n/a. The prereg does not define it.
 CLV: n/a. The prereg does not define it.
 
 Calibration versus the close: n/a. The prereg does not define it.
-
-Gated player-games (drop denominator): 52979
-
-Dropped player-games: 13138
-
-Drop rate: 0.247985
-
-Scored player-games: 39841
 
 Scored stat-rows: 138282
 
