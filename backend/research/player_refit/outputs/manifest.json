@@ -1,0 +1,15 @@
+{
+  "input_hashes": {
+    "PREREG": "3c6664e7d15aaf658b96b0eaf87f41a36aa0fae3eddc7d939753ee2d387230ee",
+    "eligible_keys": "ccfbb2bee685f3f4e6f3bfb416ed9dd71b195716a63f2c2cc2eb66927c688d23",
+    "hyperparameters": "79a0df469fae4f26d13b46d0f820284a69783ec6e6e4e1f803370af99d948892",
+    "v5_replay": "bee8006b5b3096e7c1bc3ff53afc2cb211b417e2e1b7ca66e47ac442ff9892d3"
+  },
+  "output_hashes": {
+    "per_player_game_d.csv": "944e10cef2d3d4e4d738edc3bc4f0a4db1eb1067f12ccef2e6d8ffb8b529f550",
+    "per_stat_row_d.csv": "8235c98ebb8522a927b6762df6601587a8bc15c5f46948981ddb39fde3e376fd",
+    "report.md": "b0378e598198cb4271b171463f1e969bba4a4aae2b6f75a3bde2e9efb73fb38d",
+    "results.json": "45010e489e5d9a852d25923ba125a1f6b19c6dfa2fb61fd8547b975e3eee301f"
+  },
+  "source_commit": "ffb424d5f571820eb1c22f0344d6ca755c2528b8"
+}
