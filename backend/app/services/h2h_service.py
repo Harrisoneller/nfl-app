@@ -10,7 +10,7 @@ import asyncio
 import math
 from collections import defaultdict
 from datetime import UTC, datetime
-from statistics import fmean, median, pstdev
+from statistics import fmean, pstdev
 from typing import Any
 
 import pandas as pd
@@ -23,7 +23,15 @@ from ..models.game import Game
 from ..utils.seasons import current_or_upcoming_season, latest_completed_season
 from ..utils.teams import canonical_team
 from . import analytics_service, artifact_cache, betting_service, elo_service, predictions_service
-from .h2h_matchup import assemble_market_lines, present_h2h, sanitize_h2h_payload
+from .h2h_matchup import (
+    assemble_market_lines,
+    capture_in_season,
+    capture_is_pregame,
+    consensus_line_history,
+    is_full_game_snapshot,
+    present_h2h,
+    sanitize_h2h_payload,
+)
 
 log = get_logger(__name__)
 _nfl = NflDataPyAdapter()
@@ -77,7 +85,9 @@ async def head_to_head(
     # revision means a worker materialize changes this key on its own.
     profile_season = season - 1 if season > latest_completed_season() else season
     agg_rev = await analytics_service._aggregate_revision(profile_season)
-    key = f"{a}:{b}:{season}:v{final_count}:agg{agg_rev}"
+    # lines3: opener/current are one event id's pregame captures.
+    # lines2 still cached a team-pair history that could mix event ids.
+    key = f"{a}:{b}:{season}:v{final_count}:agg{agg_rev}:lines3"
     cache_args = dict(
         kind="h2h",
         key=key,
@@ -329,7 +339,9 @@ async def _compute_head_to_head(
         "record": {"a": record_a, "b": record_b, "season": last_completed},
         "predicted_matchup": predicted_game,
         "market_context": market_context,
-        "market_lines": _posted_line_history(db, market_context, home_id, away_id),
+        "market_lines": _posted_line_history(
+            db, market_context, home_id, away_id, season=season, team_a=a, team_b=b,
+        ),
         "decision_metrics": decision_metrics,
         "profile": {
             "a": profile_a, "b": profile_b,
@@ -729,57 +741,145 @@ def _decision_metrics(
     return out[:5]
 
 
+def _line_history_game(
+    db: Session,
+    season: int,
+    team_a: str,
+    team_b: str,
+    *,
+    now: datetime | None = None,
+) -> Game | None:
+    """The meeting these lines belong to: closest kickoff to ``now``.
+
+    Either home/away order counts. DAL/PHI play twice; the page URL does not
+    say which one, and a hypothetical matchup has no week. The other meeting's
+    snapshots stay out because the caller then keeps one event id.
+    """
+    from .scores_service import trusted_kickoff_of
+
+    games = (
+        db.query(Game)
+        .filter(
+            Game.season == season,
+            (
+                ((Game.home_team_id == team_a) & (Game.away_team_id == team_b))
+                | ((Game.home_team_id == team_b) & (Game.away_team_id == team_a))
+            ),
+        )
+        .all()
+    )
+    if not games:
+        return None
+    clock = now or datetime.now(UTC)
+
+    def _rank(game: Game) -> tuple[int, float, str]:
+        kick = trusted_kickoff_of(game)
+        if kick is None:
+            return (1, 0.0, game.id or "")
+        return (0, abs((kick - clock).total_seconds()), game.id or "")
+
+    return min(games, key=_rank)
+
+
+def _event_id_for_meeting(rows: list[Any], game: Game) -> str | None:
+    """Odds event id for this meeting.
+
+    A snapshot is this game when home, away, and commence time match it.
+    The shared August 31 pull stored many pairs at one clock time; only the
+    event id tied to this kickoff is the meeting. The closest commence time
+    wins, then the event with more rows.
+    """
+    from .h2h_matchup import _as_utc
+    from .scores_service import _snapshot_matches_game, trusted_kickoff_of
+
+    kick = trusted_kickoff_of(game)
+    buckets: dict[str, list[Any]] = defaultdict(list)
+    for row in rows:
+        event_id = getattr(row, "event_id", None)
+        if not event_id or not _snapshot_matches_game(game, row):
+            continue
+        buckets[str(event_id)].append(row)
+    if not buckets:
+        return None
+
+    def _rank(event_id: str) -> tuple[float, int, str]:
+        distances = []
+        for row in buckets[event_id]:
+            commence = _as_utc(getattr(row, "commence_time", None))
+            if commence is not None and kick is not None:
+                distances.append(abs((commence - kick).total_seconds()))
+        distance = min(distances) if distances else float("inf")
+        return (distance, -len(buckets[event_id]), event_id)
+
+    return min(buckets, key=_rank)
+
+
 def _posted_line_history(
     db: Session,
     market_context: dict[str, Any] | None,
     home_id: str | None,
     away_id: str | None,
+    *,
+    season: int | None = None,
+    team_a: str | None = None,
+    team_b: str | None = None,
+    now: datetime | None = None,
 ) -> dict[str, Any]:
-    """Opener and current spread/total. The model is not an input.
+    """Opener and current full-game spread/total for one event. No model input.
 
-    Snapshots are read inside the cached compose, not on a warm cache hit.
-    A missing table or a pair with no history just leaves the opener blank.
+    The meeting is the nearest kickoff of the two teams. Opener is the earliest
+    pregame full-game capture of that event id in this season. Current is the
+    latest such capture. A capture after commence time is in-play and is not
+    current. An August 31 row counts only when its event id is this meeting.
+    With no such rows, a posted full-game number for the same home/away is the
+    current line and the opener stays blank.
     """
-    posted = (market_context or {}).get("market") if isinstance(market_context, dict) else None
-    posted = posted if isinstance(posted, dict) else {}
-    current_spread = posted.get("market_spread_home")
-    current_total = posted.get("market_total")
+    current_spread = current_total = None
     open_spread = open_total = None
     open_at = current_at = None
-    if home_id and away_id:
+    pair = (team_a, team_b) if team_a and team_b else (home_id, away_id)
+    if pair[0] and pair[1] and season is not None:
         try:
             from ..models.odds_snapshot import OddsSnapshot
 
-            rows = (
-                db.query(OddsSnapshot)
-                .filter(
-                    OddsSnapshot.home_team_id == home_id,
-                    OddsSnapshot.away_team_id == away_id,
+            game = _line_history_game(db, season, pair[0], pair[1], now=now)
+            posted_home = game.home_team_id if game is not None else home_id
+            posted_away = game.away_team_id if game is not None else away_id
+            if posted_home == home_id and posted_away == away_id:
+                posted = None
+                if isinstance(market_context, dict):
+                    posted = market_context.get("market")
+                posted = posted if isinstance(posted, dict) else {}
+                current_spread = posted.get("market_spread_home")
+                current_total = posted.get("market_total")
+            if game is not None and game.home_team_id and game.away_team_id:
+                rows = (
+                    db.query(OddsSnapshot)
+                    .filter(
+                        OddsSnapshot.home_team_id == game.home_team_id,
+                        OddsSnapshot.away_team_id == game.away_team_id,
+                    )
+                    .all()
                 )
-                .order_by(OddsSnapshot.captured_at.asc())
-                .all()
-            )
-            groups: dict[Any, list] = defaultdict(list)
-            for row in rows:
-                if row.home_spread is None and row.total is None:
-                    continue
-                groups[row.captured_at].append(row)
-            times = sorted(groups)
-            if times:
-                def _med(group: list, attr: str) -> float | None:
-                    vals = [getattr(r, attr) for r in group if getattr(r, attr) is not None]
-                    return float(median(vals)) if vals else None
-
-                open_spread = _med(groups[times[0]], "home_spread")
-                open_total = _med(groups[times[0]], "total")
-                open_at = times[0].isoformat() if hasattr(times[0], "isoformat") else str(times[0])
-                snap_spread = _med(groups[times[-1]], "home_spread")
-                snap_total = _med(groups[times[-1]], "total")
-                if snap_spread is not None:
-                    current_spread = snap_spread
-                if snap_total is not None:
-                    current_total = snap_total
-                current_at = times[-1].isoformat() if hasattr(times[-1], "isoformat") else str(times[-1])
+                event_id = _event_id_for_meeting(rows, game)
+                kept = [
+                    row for row in rows
+                    if event_id is not None
+                    and str(row.event_id) == event_id
+                    and is_full_game_snapshot(row)
+                    and capture_is_pregame(row)
+                    and capture_in_season(row, season)
+                ]
+                history = consensus_line_history(kept)
+                if history:
+                    open_spread = history["open_spread"]
+                    open_total = history["open_total"]
+                    open_at = history["open_at"]
+                    if history["current_spread"] is not None:
+                        current_spread = history["current_spread"]
+                    if history["current_total"] is not None:
+                        current_total = history["current_total"]
+                    current_at = history["current_at"]
         except Exception as e:  # noqa: BLE001 — lines are context, not the page
             log.debug("h2h_line_history_unavailable", error=str(e)[:160])
     return assemble_market_lines(

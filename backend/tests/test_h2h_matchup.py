@@ -203,6 +203,96 @@ def test_market_lines_are_opener_versus_current_only():
     }
 
 
+def test_implausible_line_is_dropped_and_wide_movement_is_hidden():
+    # The production DAL/PHI number: live total 74.5 against an opener of 49.5.
+    lines = assemble_market_lines(
+        current_spread=-7.5,
+        current_total=74.5,
+        open_spread=-1.25,
+        open_total=49.5,
+    )
+    assert lines["current_total"] is None
+    assert lines["open_total"] == 49.5
+    assert lines["total_movement"] is None
+    assert lines["current_spread"] == -7.5
+    assert lines["spread_movement"] == -6.25
+    assert "edge" not in lines
+    assert "cover" not in json.dumps(lines).lower()
+
+    # A 7.5-point pregame spread move is inside the cap of 10.
+    shown = assemble_market_lines(
+        current_spread=5.0,
+        open_spread=-2.5,
+        current_total=42.0,
+        open_total=47.5,
+    )
+    assert shown["spread_movement"] == 7.5
+    assert shown["current_spread"] == 5.0
+    assert shown["open_spread"] == -2.5
+    assert shown["total_movement"] == -5.5
+
+    at_bound = assemble_market_lines(
+        current_spread=7.0,
+        open_spread=-3.0,
+        current_total=45.0,
+        open_total=35.0,
+    )
+    assert at_bound["spread_movement"] == 10.0
+    assert at_bound["total_movement"] == 10.0
+
+    over = assemble_market_lines(
+        current_spread=8.0,
+        open_spread=-3.0,
+        current_total=56.0,
+        open_total=45.0,
+    )
+    assert over["spread_movement"] is None
+    assert over["total_movement"] is None
+    assert over["current_spread"] == 8.0
+    assert over["open_spread"] == -3.0
+    assert over["current_total"] == 56.0
+
+    outside = assemble_market_lines(
+        current_spread=26.0,
+        current_total=29.5,
+        open_spread=0.0,
+        open_total=66.0,
+    )
+    assert outside["current_spread"] is None
+    assert outside["current_total"] is None
+    assert outside["open_spread"] == 0.0
+    assert outside["open_total"] is None
+    assert outside["spread_movement"] is None
+    assert outside["total_movement"] is None
+
+
+def test_cached_payload_drops_a_stored_live_total():
+    payload = {
+        "team_a": "DAL",
+        "team_b": "PHI",
+        "unit_edges": {},
+        "matchup_notes": [],
+        "style": {},
+        "projection": {},
+        "sample": {},
+        "market_lines": {
+            "current_spread": -7.5,
+            "current_total": 74.5,
+            "open_spread": -1.25,
+            "open_total": 49.5,
+            "spread_movement": -6.25,
+            "total_movement": 25.0,
+            "open_at": "2026-08-31T01:00:01+00:00",
+            "as_of": "2026-11-27T01:00:00+00:00",
+        },
+    }
+    out = present_h2h(payload)
+    assert out["market_lines"]["current_total"] is None
+    assert out["market_lines"]["total_movement"] is None
+    assert out["market_lines"]["open_total"] == 49.5
+    assert "edge" not in out["market_lines"]
+
+
 def test_early_sample_uses_games_played():
     payload = {
         "team_a": "DAL",
