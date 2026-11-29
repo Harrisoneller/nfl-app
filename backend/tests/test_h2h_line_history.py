@@ -1,14 +1,15 @@
 """H2H opener/current uses one meeting's pre-game full-game lines."""
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.models.game import Game
 from app.models.odds_snapshot import OddsSnapshot
-from app.services.h2h_service import _posted_line_history
+from app.services.h2h_matchup import capture_is_pregame
+from app.services.h2h_service import _posted_line_history, _schedule_kickoff
 
 KICK = datetime(2026, 11, 26, 21, 30, tzinfo=UTC)
 NOW = datetime(2026, 11, 29, 15, tzinfo=UTC)
@@ -291,4 +292,97 @@ def test_no_game_does_not_fall_back_to_an_unmatched_snapshot():
     assert lines["current_spread"] is None
     assert lines["open_total"] is None
     assert lines["total_movement"] is None
+    db.close()
+
+
+def test_capture_just_after_kickoff_is_not_pregame():
+    """GB @ LAR kicked off 7:00 PM CT on Nov 25 (01:00 UTC Nov 26).
+
+    The current capture was 1.6s after that kickoff. The odds commence time
+    is later, so ``captured_at <= commence_time`` still calls it pregame.
+    The schedule kickoff, minus five minutes, does not. A capture six
+    minutes before kickoff stays.
+    """
+    kick = datetime(2026, 11, 26, 1, 0, tzinfo=UTC)
+    commence = kick + timedelta(minutes=10)
+    late = kick + timedelta(milliseconds=1600)
+    early = kick - timedelta(minutes=6)
+    assert capture_is_pregame(_snap(
+        event_id="gb-lar", captured_at=late, commence_time=commence,
+        book="DraftKings", home_team_id="LAR", away_team_id="GB",
+    ), kickoff=kick) is False
+    assert capture_is_pregame(_snap(
+        event_id="gb-lar", captured_at=early, commence_time=commence,
+        book="DraftKings", home_team_id="LAR", away_team_id="GB",
+    ), kickoff=kick) is True
+    # No schedule kickoff: the same 1.6s-late row is still before commence.
+    assert capture_is_pregame(_snap(
+        event_id="gb-lar", captured_at=late, commence_time=commence,
+        book="DraftKings", home_team_id="LAR", away_team_id="GB",
+    )) is True
+
+    db = _session()
+    db.add(Game(
+        id="2026_12_GB_LA",
+        season=2026,
+        week=12,
+        start_time=commence,
+        home_team_id="LAR",
+        away_team_id="GB",
+        status="final",
+        raw={"kickoff_zone": "America/New_York"},
+    ))
+    db.add(_snap(
+        event_id="gb-lar",
+        captured_at=datetime(2026, 8, 31, 1, tzinfo=UTC),
+        commence_time=commence,
+        book="DraftKings",
+        home_team_id="LAR",
+        away_team_id="GB",
+        home_spread=-2.5,
+        total=49.0,
+    ))
+    db.add(_snap(
+        event_id="gb-lar",
+        captured_at=early,
+        commence_time=commence,
+        book="DraftKings",
+        home_team_id="LAR",
+        away_team_id="GB",
+        home_spread=-3.0,
+        total=47.0,
+    ))
+    db.add(_snap(
+        event_id="gb-lar",
+        captured_at=late,
+        commence_time=commence,
+        book="DraftKings",
+        home_team_id="LAR",
+        away_team_id="GB",
+        home_spread=-6.5,
+        total=55.0,
+    ))
+    db.commit()
+    meeting = {
+        "hypothetical": False,
+        "kickoff": "2026-11-26T01:00:00+00:00",
+        "home_team": "LAR",
+        "away_team": "GB",
+    }
+    assert _schedule_kickoff(meeting) == "2026-11-26T01:00:00+00:00"
+    assert _schedule_kickoff({"hypothetical": True, "kickoff": meeting["kickoff"]}) is None
+    for home, away in (("GB", "LAR"), ("LAR", "GB")):
+        lines = _posted_line_history(
+            db, None, home, away, season=2026, team_a=home, team_b=away, now=NOW,
+            kickoff=_schedule_kickoff(meeting),
+        )
+        assert lines["open_spread"] == -2.5
+        assert lines["current_spread"] == -3.0
+        assert lines["current_total"] == 47.0
+        assert lines["current_spread"] != -6.5
+        assert lines["current_total"] != 55.0
+        assert lines["as_of"].startswith("2026-11-26T00:54:00")
+        assert "edge" not in lines
+        assert "cover" not in str(lines).lower()
+        assert "over_prob" not in str(lines).lower()
     db.close()

@@ -10,6 +10,7 @@ import { WinProbBar } from "@/components/predictions/WinProbBar";
 import { TrendSeries } from "@/components/charts/MultiTrendLine";
 import { teamMetricFmt, teamMetricLabel } from "@/lib/metrics";
 import { formatHomeSpread } from "@/lib/headline";
+import { formatScheduleKickoff } from "@/lib/kickoff";
 import { pairColors } from "@/lib/team-colors";
 import {
   SideMatchup,
@@ -265,12 +266,20 @@ function ProjectionStrip({
   const awayColor = away === view.unit_edges.team_a ? colorA : colorB;
   const range = (pair: number[] | null | undefined) =>
     pair && pair.length === 2 ? `${pair[0].toFixed(0)}–${pair[1].toFixed(0)}` : "—";
+  const kickoff = proj.hypothetical
+    ? null
+    : formatScheduleKickoff({
+        start_time: proj.kickoff,
+        gameday: proj.gameday,
+        gametime: proj.gametime,
+      });
   return (
     <section className="panel p-4 md:p-5 space-y-4">
       <div className="flex items-baseline justify-between gap-3">
         <h2 className="font-semibold">Projection</h2>
         <span className="text-[11px] text-muted">
           {proj.hypothetical ? "Neutral-site model" : proj.week ? `Week ${proj.week}` : "Model"}
+          {kickoff ? ` · ${kickoff}` : ""}
           {proj.game_script ? ` · ${proj.game_script}` : ""}
         </span>
       </div>

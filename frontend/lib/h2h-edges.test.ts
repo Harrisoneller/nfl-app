@@ -1,12 +1,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { formatScheduleKickoff } from "./kickoff.ts";
 import {
   EDGE_BIG_AT,
   EDGE_EVEN_BELOW,
   EARLY_SEASON_GAMES,
   NOTE_MAX,
   assembleMarketLines,
+  buildProjection,
   buildSample,
   buildStyle,
   buildUnitEdges,
@@ -194,4 +196,38 @@ test("pass and rush stay coming soon instead of sharing one defense", () => {
   assert.match(byId.pass.coming_soon ?? "", /^Coming soon/);
   assert.equal(byId.rush.lanes.length, 0);
   assert.equal(byId.early.label, "Overall offense");
+});
+
+test("a scheduled meeting keeps the game id and kickoff", () => {
+  const proj = buildProjection({
+    home_team: "DAL",
+    away_team: "PHI",
+    hypothetical: false,
+    week: 12,
+    game_id: "2026_12_PHI_DAL",
+    gameday: "2026-11-26",
+    gametime: "16:30",
+    kickoff: "2026-11-26T21:30:00+00:00",
+    prediction: {
+      predicted_home_score: 24.1,
+      predicted_away_score: 21.4,
+      home_win_prob: 0.57,
+      away_win_prob: 0.43,
+    },
+  });
+  assert.ok(proj);
+  assert.equal(proj.hypothetical, false);
+  assert.equal(proj.week, 12);
+  assert.equal(proj.home_team, "DAL");
+  assert.equal(proj.away_team, "PHI");
+  assert.equal(proj.game_id, "2026_12_PHI_DAL");
+  assert.equal(proj.kickoff, "2026-11-26T21:30:00+00:00");
+  assert.equal(
+    formatScheduleKickoff({ start_time: proj.kickoff }, "America/New_York"),
+    "Thu, Nov 26, 4:30 PM",
+  );
+  const blob = JSON.stringify(proj).toLowerCase();
+  assert.equal(blob.includes("cover"), false);
+  assert.equal(blob.includes("over_prob"), false);
+  assert.equal(blob.includes("\"edge\""), false);
 });
