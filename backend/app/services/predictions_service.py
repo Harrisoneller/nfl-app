@@ -11,7 +11,7 @@ import asyncio
 import math
 import random
 from collections import Counter, defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -1064,10 +1064,10 @@ _WEEK_END_GRACE = timedelta(hours=5)
 
 
 def _as_utc_ts(now: datetime | None) -> datetime:
-    ts = now or datetime.now(timezone.utc)
+    ts = now or datetime.now(UTC)
     if ts.tzinfo is None:
-        return ts.replace(tzinfo=timezone.utc)
-    return ts.astimezone(timezone.utc)
+        return ts.replace(tzinfo=UTC)
+    return ts.astimezone(UTC)
 
 
 def _reg_frame(sched: pd.DataFrame | None) -> pd.DataFrame | None:
@@ -1096,14 +1096,14 @@ def _kickoff_utc(row: pd.Series) -> datetime | None:
     if isinstance(start, pd.Timestamp):
         start = start.to_pydatetime()
     if isinstance(start, datetime):
-        return start if start.tzinfo is not None else start.replace(tzinfo=timezone.utc)
+        return start if start.tzinfo is not None else start.replace(tzinfo=UTC)
     if isinstance(start, str) and start.strip():
         try:
-            parsed = datetime.fromisoformat(start.replace("Z", "+00:00"))
+            parsed = datetime.fromisoformat(start)
         except ValueError:
             parsed = None
         if parsed is not None:
-            return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=timezone.utc)
+            return parsed if parsed.tzinfo is not None else parsed.replace(tzinfo=UTC)
     gameday = row.get("gameday") if hasattr(row, "get") else None
     if _score_missing(gameday) or not str(gameday or "").strip():
         return None
