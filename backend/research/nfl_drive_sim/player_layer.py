@@ -177,12 +177,20 @@ def _within_cap(raw: np.ndarray, cap: np.ndarray) -> np.ndarray:
 
 
 def _noisy_share(base: np.ndarray, mask: np.ndarray, n: int, rng, sigma: float) -> np.ndarray:
-    """Share weights. Noise is additive, then clipped. ``mask`` keeps the position."""
-    weights = np.broadcast_to(base, (n, base.shape[0])).copy()
-    if rng is not None and sigma > 0:
-        weights = weights + rng.normal(0.0, sigma, size=weights.shape)
-    weights = np.clip(weights, 0.0, None)
-    return np.where(mask, weights, 0.0)
+    """Share weights. Noise is additive, then clipped. ``mask`` keeps the position.
+
+    A draw whose noise clips every weight to zero keeps the pre-noise weights,
+    so the integer allocation still sums to the team total.
+    """
+    clean = np.broadcast_to(np.asarray(base, dtype=float), (n, len(base))).copy()
+    clean = np.where(mask, np.clip(clean, 0.0, None), 0.0)
+    if rng is None or sigma <= 0:
+        return clean
+    weights = np.clip(clean + rng.normal(0.0, sigma, size=clean.shape), 0.0, None)
+    weights = np.where(mask, weights, 0.0)
+    empty = weights.sum(axis=1) <= 0
+    weights[empty] = clean[empty]
+    return weights
 
 
 def _noisy_rate(base: np.ndarray, n: int, rng, sigma: float, log: bool) -> np.ndarray:

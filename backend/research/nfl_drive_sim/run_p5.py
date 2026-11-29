@@ -33,6 +33,7 @@ from .priors import with_priors
 from .run_p2 import _attach_opponent_defense, _card
 from .run_p3 import assign_quarterbacks, load_game_set
 from .simulate import simulate_game
+from .skill_roster import index_skill, skill_roster
 from .teams import canon
 from .v5_replay import sim_seed
 
@@ -256,8 +257,26 @@ def _skill_index(charts: pd.DataFrame) -> dict[tuple, list[tuple[str, str]]]:
     return index
 
 
-def _roster(chart: dict, state: dict, season: int, week: int, team: str, game_type: str, cutoff, fallback_qb: str | None) -> pd.DataFrame:
-    listed = list(chart.get((season, week, canon(team), str(game_type).upper()), []))
+def _roster(charts, state: dict, season: int, week: int, team: str, game_type: str, cutoff, fallback_qb: str | None, kickoff=None) -> pd.DataFrame:
+    """Pre-kickoff skill roster. Shares still use the week cutoff.
+
+    A weekly chart is the published chart for that week, read as of kickoff
+    minus one hour. A 2025+ snapshot uses the latest ``dt`` strictly before
+    kickoff. The fallback quarterback is the charted prior starter.
+    """
+    kick = cutoff if kickoff is None else kickoff
+    if isinstance(charts, pd.DataFrame):
+        weekly, snapshots = index_skill(charts)
+    elif isinstance(charts, tuple):
+        weekly, snapshots = charts
+    else:
+        weekly, snapshots = charts, {}
+    listed, _asof = skill_roster(
+        weekly, snapshots,
+        season=int(season), week=int(week), team=team,
+        game_type=str(game_type), kickoff=kick,
+    )
+    listed = list(listed)
     ids = {pid for pid, _pos in listed}
     if isinstance(fallback_qb, str) and fallback_qb and fallback_qb not in ids:
         listed.append((fallback_qb, "QB"))
@@ -370,7 +389,7 @@ def run() -> None:
     state = _asof_index(_post_state(panel))
     rates = _team_rates(panel)
     cuts = _week_cutoffs(schedule)
-    charts = _skill_index(_depth_charts())
+    charts = index_skill(_depth_charts())
     primary = load_game_set(GAME_SET)
     primary = primary[primary["role"].eq("primary")].copy()
     history = pd.read_csv(HISTORY)
@@ -472,7 +491,10 @@ def _eval_2018(dev, featured, qbs, charts, state, rates, cuts, panel, noise=None
             (canon(game.home_team), info["home_qb"], draw["home_plays"]),
             (canon(game.away_team), info["away_qb"], draw["away_plays"]),
         ):
-            roster = _roster(charts, state, 2018, int(game.week), team, "REG", cutoff, qb if isinstance(qb, str) else None)
+            roster = _roster(
+                charts, state, 2018, int(game.week), team, "REG", cutoff,
+                qb if isinstance(qb, str) else None, game.kickoff_et,
+            )
             if len(roster) == 0 or not (roster["position"].eq("QB").any() and roster["position"].eq("RB").any()):
                 failed = True
                 break
@@ -710,7 +732,7 @@ def run_noise_coverage() -> None:
     state = _asof_index(_post_state(panel))
     rates = _team_rates(panel)
     cuts = _week_cutoffs(schedule)
-    charts = _skill_index(_depth_charts())
+    charts = index_skill(_depth_charts())
     history = pd.read_csv(HISTORY)
     dev = history[history["role"].eq("sensitivity_2018")].copy()
     featured, identified = _featured(schedule)

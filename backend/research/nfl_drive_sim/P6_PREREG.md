@@ -14,6 +14,8 @@ A stat line is gated when the player has at least two prior games and the pre-we
 
 SUCCESS if the mean d is negative and the 90% upper bound is negative. FAILURE if the 90% lower bound is positive. Otherwise INCONCLUSIVE.
 
+A negative d is not market-blind superiority. The shipped player-opp-v1 coefficients embed a spread and implied-points relationship. This comparison replaces those inputs with the sim's own means and refits the coefficients on earlier seasons. It does not show that the sim is better than a market-blind version of that model.
+
 ## Interval
 
 The 90% interval is the Webb wild cluster bootstrap in `webb_mean_interval`. Clusters are `(season, week)`. Weights are −√1.5, −1, −√0.5, √0.5, 1, √1.5, each with probability 1/6. 999 replicates. The generator is `numpy.random.default_rng(20261115)`. The 90% bounds are the 5th and 95th percentiles.
@@ -22,7 +24,7 @@ The 90% interval is the Webb wild cluster bootstrap in `webb_mean_interval`. Clu
 
 The spread of d was not computed. No season outside 2018 was scored. Each 2018 absolute sim error is divided by that stat's scale, the scales are the sample standard deviations below, and the player-game score is the mean of those scaled errors. The sample standard deviation of that score is 0.9012058371602234. The design effect on those 6293 player-games is 1.7147017571482344. Assume player-opp-v1 has the same spread and correlation 0 with the sim error. Then sd(d) = 1.274497517401787.
 
-The eligible set has n = 44736. SE = 0.00789050347490249. The normal 90% critical value is 1.6448536269514722. The minimum detectable |mean d| is 0.012978723259166557 scale-units. This is a normal approximation to the Webb interval, not a bootstrap of d. The call does not use the MDE as a second rule.
+The eligible set has n = 44788. SE = 0.007885921607618371. The normal 90% critical value is 1.6448536269514722. The minimum detectable |mean d| is 0.012971186758146062 scale-units. This is a normal approximation to the Webb interval, not a bootstrap of d. The call does not use the MDE as a second rule. Only n changed from the earlier draft. The 2018 spread and the design effect were not refit.
 
 | stat | 2018 n | scale |
 | --- | ---: | ---: |
@@ -37,21 +39,116 @@ The eligible set has n = 44736. SE = 0.00789050347490249. The normal 90% critica
 
 ## Eligible player-games
 
-Regular-season player-games whose game is in the frozen primary set, which excludes 2018 and stops at the latest completed game in that set. Position is QB, RB, WR, or TE. The role gate above is already applied. n = 44736. The file is `outputs/p5/eligible_player_games.csv`, sha256 `51b57dc255688ec47bfc27325e327979f20033c4a86f62b1fa6a8eac60adc3e4`. It has no actual stat from the game being pinned.
+Regular-season player-games whose game is in the frozen primary set, which excludes 2018 and stops at the latest completed game in that set. Position is QB, RB, WR, or TE. The role gate above is already applied. n = 44788. The file is `outputs/p5/eligible_player_games.csv`, sha256 `9ba913512e13f41db49be7340520ff68d2683f5d6a6c98d3fdc76333c4f2d181`. It has no actual stat from the game being pinned.
+
+The earlier n of 44736 came from a lookup that compared microsecond kickoff integers with nanosecond timestamps, so the cutoff did not bind and the last stored row was used. `_lookup` now compares timestamps with a strict `<`. An equal kickoff is out. The eligible file was recomputed after that fix. This is why n and the sha changed.
 
 ## Drops and voids
 
-A team-game is dropped when the depth chart and the prior-start quarterback fallback leave it without a quarterback, or without a running back, or when the allocation does not sum to the team total. The prior start is the charted quarterback, not `passer_player_id`. A model failure drops the game. The drop rate is dropped games divided by pinned player-games' games. A rate above 2% voids the run. No SUCCESS, FAILURE, or INCONCLUSIVE call is issued on a void. Failing the role gate is not a drop.
+A drop is the whole game when either side lacks a quarterback or a running back, or when the allocation does not sum to the team total. The prior-start fallback is the prior charted quarterback, not the in-game passer. A model failure drops the game. The drop rate is dropped games divided by the games that contain pinned player-games. A rate above 2% voids the run. No SUCCESS, FAILURE, or INCONCLUSIVE call is issued on a void. Failing the role gate is not a drop.
 
 ## Walk-forward
 
-For each week, the cutoff is the first regular-season kickoff that week, America/New_York. Shares, efficiencies, team pass rate, and sack rate use only player-games whose kickoff is strictly before that cutoff. An equal kickoff is out. The depth chart is that week's chart. The quarterback fallback is the existing prior-start rule. The sim card is the frozen yards-per-play-off card for that week. `N_SIMS` is 10000. The per-game seed is the frozen `sim_seed`. 2018 is not in this set.
+For each week, the cutoff is the first regular-season kickoff that week, America/New_York. Shares, efficiencies, team pass rate, and sack rate use only player-games whose kickoff is strictly before that cutoff. An equal kickoff is out. The sim card is the frozen yards-per-play-off card for that week. `N_SIMS` is 10000. The per-game seed is the frozen `sim_seed`. 2018 is not in this set.
 
-When the comparison is run, `backend/app.services/player_opportunity_model.py` is called through `prepare_weekly`, `player_profiles`, `project`, and `mean_from_quantiles` only. `project` receives the frozen sim's own pre-week mean points and mean margin. It does not receive a line.
+Skill-player rosters use the same pre-kickoff rule as quarterbacks. A weekly chart is that week's chart, read as of kickoff minus one hour. A 2025+ snapshot chart uses the latest `dt` strictly before kickoff. An equal timestamp is out.
+
+### Comparator fit windows
+
+`backend/research/nfl_drive_sim/opp_replay.py` refits `TEAM_VOLUME` and `QUANTILE_COEFS` on seasons strictly before the test season. The 2018 window is 2015, 2016, and 2017 only. A later test season uses every season strictly before that season. Within the test season the coefficients stay at that pre-season fit. Profiles update each week.
+
+The frames passed to `prepare_weekly`, `player_profiles`, and `team_volume_ewm` keep only weeks strictly before the test week. The call order is `prepare_weekly`, `player_profiles`, `team_volume_ewm`, `project`, `mean_from_quantiles`.
+
+The refit regresses team volume on the pre-week actual margin and the pre-week actual points. It does not use a closing line, an opener, or a market mean. At prediction, home `spread_team` is `sim_margin_mean` and away `spread_team` is the negative of that. Home implied points are `(sim_total_mean + sim_margin_mean) / 2`. Away implied points are `(sim_total_mean - sim_margin_mean) / 2`.
+
+The shipped coefficients in `backend/app/services/player_opportunity_model.py` stay where they are. Research code swaps in the refit only for the duration of `project`.
+
+### Copied constants
+
+Share half-lives (targets 4 games, carries 2, attempts 3) and the team-volume half-life (6 games) are copied from player-opp-v1. The league defaults in `player_layer_config.py` are copied from that model as well. They were not estimated on 2015-17. The file sha256 is `d535c987fe5f9cb1b3e2a2d5fbf2563bf490c4b310724896a11ff4c35acb21e6`.
+
+The noise scales in that file are the 2015-17 residual sample standard deviations. Attempt, completion, and yards-per-attempt noise is fit on quarterbacks. Carry and yards-per-carry noise is fit on running backs. Target, catch-rate, and yards-per-target noise is fit on running backs, wide receivers, and tight ends, with at least two prior games. Efficiency residuals require at least five counted plays. Yard residuals are log residuals. Share, completion-rate, and catch-rate residuals are additive.
+
+| scale | value |
+| --- | ---: |
+| att_sh | 0.20940756641369596 |
+| car_sh | 0.166751175201867 |
+| tgt_sh | 0.06683077185672165 |
+| ypa | 0.2976377028963086 |
+| ypc | 0.5373153769095761 |
+| ypt | 0.6185950651502512 |
+| comp | 0.10040647946741432 |
+| cr | 0.1962787273922952 |
+
+## Reported metrics
+
+Coverage and CRPS are reported. They are not the primary metric and they are not a second call. CRPS is not computed until P6 is scored.
+
+The 2018 dev file `outputs/p5/dev_2018_player.csv` has no 0.25 or 0.75 quantile. Its central 50% below is the linear interpolation of the saved quantile grid. Its 80% and 90% intervals are the stored q10-q90 and q05-q95. That file was built before the `_lookup` timestamp fix, so its gated counts are not the counts in the noise rerun.
+
+| stat | n | 50% | 80% | 90% |
+| --- | ---: | ---: | ---: | ---: |
+| attempts | 844 | 0.0533175355450237 | 0.09834123222748815 | 0.12677725118483413 |
+| carries | 1368 | 0.0935672514619883 | 0.20614035087719298 | 0.260233918128655 |
+| targets | 4944 | 0.17900485436893204 | 0.2750809061488673 | 0.3230177993527508 |
+| passing_yards | 844 | 0.03909952606635071 | 0.07345971563981042 | 0.09834123222748815 |
+| rushing_yards | 1368 | 0.07383040935672515 | 0.13230994152046785 | 0.17616959064327486 |
+| receiving_yards | 4944 | 0.06067961165048544 | 0.12014563106796117 | 0.1595873786407767 |
+
+`outputs/p5/dev_2018_noise_coverage.json` is the one 2018 rerun with the frozen noise scales, the fixed lookup, and 10,000 draws. 256 games, 0 dropped. Reconciliation max absolute error 4.547473508864641e-13. The 50% interval is the draw quantile from 0.25 to 0.75.
+
+| stat | n | 50% | 80% | 90% | MAE |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| attempts | 866 | 0.09699769053117784 | 0.16397228637413394 | 0.22055427251732102 | 13.610352540415704 |
+| carries | 1392 | 0.4698275862068966 | 0.7435344827586207 | 0.8304597701149425 | 4.476449209770115 |
+| targets | 4849 | 0.5112394308104764 | 0.7401526087853165 | 0.8197566508558466 | 2.1118615590843475 |
+| passing_yards | 866 | 0.14087759815242495 | 0.25635103926096997 | 0.3117782909930716 | 97.86045404067032 |
+| rushing_yards | 1392 | 0.4209770114942529 | 0.7449712643678161 | 0.8347701149425287 | 26.62572125504072 |
+| receiving_yards | 4849 | 0.4402969684471025 | 0.7541761187873789 | 0.8583213033615178 | 20.022916915636305 |
+
+An earlier noise run dropped 63 games because a noisy share vector could clip to zero and leave plays unallocated. That output was not kept. The allocator now restores the pre-noise weights on those draws. The scales were not changed. This table is the rerun after that fix.
+
+## Roster coverage
+
+On the depth charts below, every regular-season team-game in an eligible season had a non-empty pre-kickoff skill roster. Weekly charts are kickoff minus one hour. Snapshot charts are the latest `dt` strictly before kickoff.
+
+| season | team-games | covered |
+| --- | ---: | ---: |
+| 2016 | 512 | 512 |
+| 2017 | 512 | 512 |
+| 2019 | 512 | 512 |
+| 2020 | 512 | 512 |
+| 2021 | 544 | 544 |
+| 2022 | 542 | 542 |
+| 2023 | 544 | 544 |
+| 2024 | 544 | 544 |
+| 2025 | 544 | 544 |
+| 2026 | 302 | 302 |
+
+| chart | sha256 |
+| --- | --- |
+| 2015 | `7a3e6d83c47bc77459725d4f1e6f5b80dd98f30087a8d69fba904870e8494fcb` |
+| 2016 | `05b6f8b4efb39575d92ba1022a96ac3523e913bde88fc62bfd12e78299497d56` |
+| 2017 | `50a72dddc0e2c96fa5693d7a842a416fe1008f5713ff3d1f381b3957ba5531a9` |
+| 2018 | `77c1c25e608bfdd3042c6b10fb1e4ab5a071ef5cf787541b10bd8aced3eb3749` |
+| 2019 | `f305983a7af6fa403645eb5d958ecf937268e4ea84738252547f52d7dbc3f52a` |
+| 2020 | `8112ce05630de2232d3ee4156dae65d885e99b77b651c849287e6f2b089ee6a1` |
+| 2021 | `b276164384bc9ae08d8116594d1520a0c38b3e7461f9410b2a1134c813e77c32` |
+| 2022 | `60c34a9aee7b1cacd8f4f0cc84ef79d431390fe2be7f57fd1e7d27379389cd07` |
+| 2023 | `b488ea94039a38bbc2caae010722a0a975bbf411e6a3cafd8e55dcb82e43a568` |
+| 2024 | `e40f4a8618e765959c4c662db5e6821c01ba074f0382a647ed1a1f5f07a08266` |
+| 2025 | `58dcc005d14abb027f650d73e13fdfb995eee7a3339e26adc6b8a1e0e6309f39` |
+| 2026 | `ff2ea211a809746d0fc71c102c1f379ff9622ed32fa13799fb319b6c3564c08a` |
+
+Charts for 2015 through 2025 match the lines already in the P3 manifest. The 2026 snapshot file has moved since that manifest was written. The coverage count above uses this 2026 file.
+
+## Outputs
+
+P6, when it is scored, writes `outputs/p6/per_player.csv` and `outputs/p6/report.md`. `run_p6.publish` copies the locked P3 manifest lines into `outputs/p6/manifest.sha256` and appends the new files. It does not open the P3 manifest for writing. If `P6_PREREG.md` has the line `Status: locked`, `publish` raises and writes nothing. The runner does not rewrite this preregistration.
 
 ## Market-blind
 
-No line, odds, prop, or prediction-market price is an input, a prior, a weight, or a target. These paths are not imported and not called:
+No line, odds, prop, or prediction-market price is an input, a prior, a weight, or a target. Market data is allowed only for grading and evaluation after the projection exists. These paths are not imported and not called:
 
 - `build_week_model`
 - `market_ratings`
@@ -61,5 +158,3 @@ No line, odds, prop, or prediction-market price is an input, a prior, a weight, 
 - `player_props`
 - `over_prob`
 - any Odds API call
-
-The opponent model's stored team-volume coefficients were fit with a spread and implied points. Those inputs are replaced by the sim's own means. The coefficients are not refit on a line.

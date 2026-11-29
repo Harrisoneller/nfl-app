@@ -12,7 +12,7 @@ import pytest
 import app.services.player_opportunity_model as opp
 from research.nfl_drive_sim.opp_replay import before_week, coefficients_for_season, sim_side
 from research.nfl_drive_sim.player_layer import allocate_team
-from research.nfl_drive_sim.run_p5 import _lookup
+from research.nfl_drive_sim.run_p5 import _lookup, _roster
 from research.nfl_drive_sim.run_p6 import PER_PLAYER_NAME, REPORT_NAME, publish, replay_one
 from research.nfl_drive_sim.skill_roster import index_skill, skill_roster
 
@@ -143,6 +143,21 @@ def test_lookup_excludes_an_equal_kickoff():
     assert _lookup(only, "p", kick) is None
 
 
+def test_noise_still_allocates_when_a_draw_clips_to_zero():
+    roster = pd.DataFrame([
+        {"player_id": "qb", "position": "QB", "att_sh": 1.0, "car_sh": 0.0, "tgt_sh": 0.0,
+         "comp": 0.65, "cr": 0.6, "ypa": 7.0, "ypc": 4.0, "ypt": 8.0, "ptd": 0.04, "rutd": 0.0, "retd": 0.0},
+        {"player_id": "rb", "position": "RB", "att_sh": 0.0, "car_sh": 1.0, "tgt_sh": 1.0,
+         "comp": 0.0, "cr": 0.7, "ypa": 0.0, "ypc": 4.2, "ypt": 6.0, "ptd": 0.0, "rutd": 0.03, "retd": 0.02},
+    ])
+    plays = np.full(200, 60)
+    noise = {"att_sh": 50.0, "car_sh": 50.0, "tgt_sh": 50.0, "ypa": 0.0, "ypc": 0.0, "ypt": 0.0, "comp": 0.0, "cr": 0.0}
+    packed = allocate_team(plays, roster, {"pass_rate": 0.6, "sack_rate": 0.0}, np.random.default_rng(7), noise)
+    assert np.array_equal(packed["_team"]["attempts"], packed["_team"]["attempts_from_plays"])
+    assert np.array_equal(packed["_team"]["carries"], packed["_team"]["carries_from_plays"])
+    assert np.array_equal(packed["_team"]["targets"], packed["_team"]["targets_from_plays"])
+
+
 def test_noise_preserves_the_team_sum():
     roster = pd.DataFrame([
         {"player_id": "qb", "position": "QB", "att_sh": 1.0, "car_sh": 0.0, "tgt_sh": 0.0,
@@ -161,6 +176,39 @@ def test_noise_preserves_the_team_sum():
         assert total == pytest.approx(team[stat].sum())
     quiet = allocate_team(plays, roster, {"pass_rate": 0.6, "sack_rate": 0.05})
     assert packed["qb"]["passing_yards"].std() > quiet["qb"]["passing_yards"].std()
+
+
+def test_run_p5_roster_uses_the_prekickoff_skill_rule():
+    kick = pd.Timestamp("2025-09-07 17:00", tz="UTC")
+    charts = pd.DataFrame([
+        {"dt": kick - pd.Timedelta(days=2), "team": "BUF", "gsis_id": "early-qb", "pos_abb": "QB"},
+        {"dt": kick - pd.Timedelta(days=2), "team": "BUF", "gsis_id": "early-rb", "pos_abb": "RB"},
+        {"dt": kick, "team": "BUF", "gsis_id": "same-wr", "pos_abb": "WR"},
+        {"dt": kick + pd.Timedelta(hours=1), "team": "BUF", "gsis_id": "late-wr", "pos_abb": "WR"},
+    ])
+    weekly, snaps = index_skill(charts)
+    players, asof = skill_roster(
+        weekly, snaps, season=2025, week=1, team="BUF", game_type="REG", kickoff=kick,
+    )
+    roster = _roster(charts, {}, 2025, 1, "BUF", "REG", kick, None, kick)
+    assert set(roster["player_id"]) == {pid for pid, _pos in players}
+    assert "same-wr" not in set(roster["player_id"])
+    assert "late-wr" not in set(roster["player_id"])
+    assert asof < kick.to_pydatetime()
+    weekly_chart = pd.DataFrame([
+        {"season": 2018, "week": 1, "club_code": "BUF", "game_type": "REG", "gsis_id": "w-qb",
+         "position": "QB"},
+        {"season": 2018, "week": 1, "club_code": "BUF", "game_type": "REG", "gsis_id": "w-wr",
+         "position": "WR"},
+    ])
+    indexed, snaps = index_skill(weekly_chart)
+    players, asof = skill_roster(
+        indexed, snaps, season=2018, week=1, team="BUF", game_type="REG", kickoff=kick,
+    )
+    roster = _roster(weekly_chart, {}, 2018, 1, "BUF", "REG", kick, "charted-qb", kick)
+    assert {pid for pid, _pos in players} <= set(roster["player_id"])
+    assert "charted-qb" in set(roster["player_id"])
+    assert asof == (kick - pd.Timedelta(hours=1)).to_pydatetime()
 
 
 def test_snapshot_roster_is_strictly_before_kickoff():
