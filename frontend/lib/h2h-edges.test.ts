@@ -16,6 +16,8 @@ import {
   labelForGap,
   marginHistogram,
   matchupNotes,
+  presentH2H,
+  profileSeasonLabel,
   renderNote,
 } from "./h2h-edges.ts";
 
@@ -230,4 +232,51 @@ test("a scheduled meeting keeps the game id and kickoff", () => {
   assert.equal(blob.includes("cover"), false);
   assert.equal(blob.includes("over_prob"), false);
   assert.equal(blob.includes("\"edge\""), false);
+});
+
+test("profile season label names the current season or the early fallback", () => {
+  assert.equal(profileSeasonLabel(2026, "current"), "2026 season");
+  assert.equal(
+    profileSeasonLabel(2025, "prior_season_fallback"),
+    "2025 season (early-season fallback)",
+  );
+  assert.equal(profileSeasonLabel(null, "current"), null);
+
+  const current = presentH2H({
+    team_a: "SEA",
+    team_b: "SF",
+    profile_season: 2026,
+    profile_basis: "current",
+    profile: {
+      a: { season: 2026, record: { wins: 8, losses: 3 } },
+      b: { season: 2026, record: { wins: 6, losses: 5 } },
+    },
+    record: {
+      a: { wins: 8, losses: 3 },
+      b: { wins: 6, losses: 5 },
+      season: 2026,
+    },
+  });
+  assert.equal(current.profile_season, 2026);
+  assert.equal(current.profile_basis, "current");
+  assert.equal(current.profile_season_label, "2026 season");
+  assert.equal(current.sample.season, 2026);
+  assert.equal(current.sample.a.wins, 8);
+
+  const fallback = presentH2H({
+    team_a: "SEA",
+    team_b: "SF",
+    profile_season: 2025,
+    profile_basis: "prior_season_fallback",
+    profile: {
+      a: { season: 2025, record: { wins: 17, losses: 3 } },
+      b: { season: 2025, record: { wins: 13, losses: 6 } },
+    },
+  });
+  assert.equal(fallback.profile_season_label, "2025 season (early-season fallback)");
+  assert.equal(fallback.sample.season, 2025);
+  assert.equal(fallback.unit_edges.profile_season, 2025);
+  const blob = `${current.profile_season_label} ${fallback.profile_season_label}`.toLowerCase();
+  assert.equal(blob.includes("cover"), false);
+  assert.equal(blob.includes("over_prob"), false);
 });

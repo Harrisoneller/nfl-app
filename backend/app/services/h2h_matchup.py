@@ -888,8 +888,10 @@ def build_sample(payload: dict[str, Any]) -> dict[str, Any]:
     top = payload.get("record") if isinstance(payload.get("record"), dict) else {}
     a = _record_block(profile.get("a") if isinstance(profile, dict) else None, top.get("a"))
     b = _record_block(profile.get("b") if isinstance(profile, dict) else None, top.get("b"))
-    season = None
-    if isinstance(profile, dict):
+    season = payload.get("profile_season")
+    if not isinstance(season, int):
+        season = None
+    if season is None and isinstance(profile, dict):
         season = (profile.get("a") or {}).get("season") if isinstance(profile.get("a"), dict) else None
         if season is None and isinstance(profile.get("b"), dict):
             season = profile["b"].get("season")
