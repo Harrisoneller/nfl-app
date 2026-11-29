@@ -3,8 +3,8 @@
 Why this exists
 ---------------
 The projection stack is full of judgment-call constants: market blend weights,
-Elo K-factor, scoring elasticities, prop anchor caps, ADP decay, clamps,
-sigmas. They used to be module-level constants — changing one meant a code
+Elo K-factor, scoring elasticities, retired prop-anchor caps, ADP display
+weights, clamps, sigmas. They used to be module-level constants — changing one meant a code
 edit and a redeploy, with no record of what changed or why. This registry
 makes every one of them a first-class, admin-tunable, audited parameter:
 
@@ -120,8 +120,8 @@ CATEGORIES: dict[str, dict[str, str]] = {
         "description": "Priors, shrinkage, game-script, environment clamps, and availability logic behind every player stat projection.",
     },
     "prop_anchors": {
-        "label": "Prop-Line Anchoring",
-        "description": "How much posted player prop lines pull weekly stat projections toward the market.",
+        "label": "Prop-Line Anchoring (retired)",
+        "description": "Retired. Player projections are market-blind. These values stay so old parameter rows remain valid. Changing them does not move a stat, a quantile, a fantasy total, or P(over).",
     },
     "defense_adjust": {
         "label": "Opponent Defense Adjustment",
@@ -129,7 +129,7 @@ CATEGORIES: dict[str, dict[str, str]] = {
     },
     "fantasy_market": {
         "label": "Fantasy Market (ADP)",
-        "description": "How drafting-market consensus (ADP) blends into fantasy ranks, and how that trust decays in-season.",
+        "description": "ADP and Sleeper trending are shown next to fantasy projections. They do not change projected points. These weights affect only the optional consensus sort order and the displayed weight.",
     },
     "input_levers": {
         "label": "Input-Lever Mechanics",
@@ -347,19 +347,19 @@ _SPECS: tuple[ParamSpec, ...] = (
     _spec("player.avail_norm_te", "Availability norm: TE",
           "Expected slate share a healthy starting TE plays.",
           0.90, 0.5, 1.0, "player_engine", affects=_PLAYER),
-    # ---- Prop anchors --------------------------------------------------------
-    _spec("props.anchor_weight_per_book", "Anchor weight per book",
-          "Pull toward the posted prop line per book quoting it.",
-          0.12, 0.0, 0.4, "prop_anchors", affects=_PLAYER),
-    _spec("props.anchor_weight_cap", "Anchor weight cap",
-          "Maximum total pull toward prop lines for volume/yardage stats.",
-          0.40, 0.0, 0.9, "prop_anchors", affects=_PLAYER),
-    _spec("props.anchor_weight_cap_scoring", "Anchor cap (TD/scoring stats)",
-          "Lower cap for scoring stats — TD prop lines are noisier than yardage lines.",
-          0.30, 0.0, 0.9, "prop_anchors", affects=_PLAYER),
-    _spec("props.price_shift_cap_sd", "Price-implied mean shift cap",
-          "Max shift (in SDs) from line→market-implied mean when using de-vigged over price.",
-          0.80, 0.0, 2.0, "prop_anchors", affects=_PLAYER),
+    # ---- Prop anchors (retired; live projections do not read these) ---------
+    _spec("props.anchor_weight_per_book", "Anchor weight per book (retired)",
+          "Retired. Player projections do not pull toward prop lines. Changing this does not move a projection.",
+          0.12, 0.0, 0.4, "prop_anchors", affects=()),
+    _spec("props.anchor_weight_cap", "Anchor weight cap (retired)",
+          "Retired. Not applied to volume, yardage, or any other player stat.",
+          0.40, 0.0, 0.9, "prop_anchors", affects=()),
+    _spec("props.anchor_weight_cap_scoring", "Anchor cap, scoring (retired)",
+          "Retired. TD and INT projections are not anchored to a prop price.",
+          0.30, 0.0, 0.9, "prop_anchors", affects=()),
+    _spec("props.price_shift_cap_sd", "Price-implied mean shift cap (retired)",
+          "Retired. The de-vigged over price is not an input to the player mean.",
+          0.80, 0.0, 2.0, "prop_anchors", affects=()),
     # ---- Defense adjustment --------------------------------------------------
     _spec("defense.shrink", "Defense factor shrink",
           "Regression of raw opponent-defense factors toward 1.0 (small weekly samples).",
@@ -372,14 +372,14 @@ _SPECS: tuple[ParamSpec, ...] = (
           1.25, 1.0, 1.6, "defense_adjust", affects=_PLAYER),
     # ---- Fantasy market ------------------------------------------------------
     _spec("adp.weight_preseason", "ADP weight (preseason)",
-          "Drafting-market share of preseason fantasy ranks before any games are played.",
-          0.55, 0.0, 1.0, "fantasy_market", affects=("fantasy ranks", "VORP")),
+          "Share of the optional consensus sort that follows ADP before any games. Does not change projected points.",
+          0.55, 0.0, 1.0, "fantasy_market", affects=("consensus sort",)),
     _spec("adp.weight_decay_per_week", "ADP decay per week",
-          "How fast ADP trust fades as real-season data arrives.",
-          0.045, 0.0, 0.2, "fantasy_market", step=0.005, affects=("fantasy ranks",)),
+          "How fast the optional consensus sort stops following ADP. Does not change projected points.",
+          0.045, 0.0, 0.2, "fantasy_market", step=0.005, affects=("consensus sort",)),
     _spec("adp.weight_floor", "ADP weight floor",
-          "Minimum ADP influence kept all season (market memory never hits zero).",
-          0.15, 0.0, 0.5, "fantasy_market", affects=("fantasy ranks",)),
+          "Minimum ADP share of the optional consensus sort. Does not change projected points.",
+          0.15, 0.0, 0.5, "fantasy_market", affects=("consensus sort",)),
     # ---- Input-lever mechanics ----------------------------------------------
     _spec("levers.pace_elasticity", "Pace → scoring elasticity",
           "Scoring response to a pace lever change (1.0 = proportional).",

@@ -499,12 +499,12 @@ def anytime_td_prob(expected_tds: float) -> float:
     return 1.0 - math.exp(-max(0.0, expected_tds))
 
 
-# ---- Market-implied means (price-aware prop anchoring) -----------------------
+# ---- Market-implied means (retired; not used by live projections) ------------
 #
-# A prop line alone says "the market's median is near here". The line PLUS the
-# de-vigged over price says exactly where the market's mean sits relative to
-# the line — books shade prices, not just numbers, so using the price recovers
-# signal the line-only anchor threw away.
+# These helpers invert a posted line and a de-vigged over price. Live player
+# projections do not call them. A book line is compared only after a
+# projection exists, to show edge. The math stays so a direct call can prove
+# the old blend would have moved a number, and so no request path needs it.
 
 
 def market_implied_mean(line: float, over_prob: float | None, sd: float) -> float:

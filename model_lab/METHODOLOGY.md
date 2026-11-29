@@ -185,7 +185,7 @@ env    = clamp(env, 0.75, 1.30)                   # overall cap ≈ ±25–30%
 
 **Injury multipliers** (Sleeper status): OUT/IR/PUP/NFI/SUSPENDED → 0.0; Doubtful → 0.3; Questionable → 0.85; else 1.0.
 
-**Market anchor** (next game only, volume/yardage stats, ≥2 books): pull toward consensus prop line by `k = min(0.40, 0.12 × books)`: `mean ← mean + k·(line − mean)`. TD/INT lines are thresholds, not medians — never anchored.
+**Market anchor** is not part of the live service. `player_predictions_service` projects market-blind numbers (`player-proj-v2+player-opp-v1+market-blind`); a book line is compared only after the projection. The standalone lab script `player_model.py` still applies the old next-game pull, `k = min(0.40, 0.12 × books)`, `mean ← mean + k·(line − mean)`, and only for volume/yardage. That script is not what the app serves.
 
 Multipliers shift the **mean**; week-to-week game_sd stays put (except role scaling).
 

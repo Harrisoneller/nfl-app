@@ -332,7 +332,7 @@ async def props_for_player(db: Session, player_id: str) -> dict[str, Any]:
     player = db.get(Player, player_id)
     if player is None:
         return {"player_id": player_id, "error": "player not found", "props": []}
-    cache_key = f"player_props:{player_id}"
+    cache_key = f"player_props_v2:{player_id}"
     if (v := cache.get(cache_key)) is not None:
         return v
 
@@ -358,7 +358,7 @@ async def prop_edges(
 ) -> dict[str, Any]:
     """Slate-wide prop edges: every upcoming consensus line where the model and
     the de-vigged market disagree by ≥ min_edge, ranked by |edge|."""
-    cache_key = f"prop_edges:{min_edge}:{min_books}:{limit}"
+    cache_key = f"prop_edges_v2:{min_edge}:{min_books}:{limit}"
     if (v := cache.get(cache_key)) is not None:
         return v
 
@@ -383,8 +383,10 @@ async def prop_edges(
         "model_version": proj.MODEL_VERSION,
         "edges": edged[:limit],
         "note": (
-            "edge = model P(over) − de-vigged market P(over). Positive → model "
-            "likes the Over, negative → the Under. Advisory output only."
+            "edge = model P(over) − de-vigged market P(over). The model "
+            "probability is the market-blind projection; the book price is "
+            "compared after that projection. Positive → model likes the Over, "
+            "negative → the Under. Advisory output only."
         ),
     }
     cache.set(cache_key, result, CACHE_TTL)
@@ -408,7 +410,7 @@ async def prop_board(
     or best available edge. One unfiltered board is built and cached; filters
     are applied per request.
     """
-    cache_key = "prop_board_v1"
+    cache_key = "prop_board_v2"
     board: list[dict[str, Any]] | None = cache.get(cache_key)
     games: dict[str, dict[str, Any]] = cache.get(f"{cache_key}:games") or {}
 
@@ -554,7 +556,9 @@ async def prop_board(
         "model_version": proj.MODEL_VERSION,
         "note": (
             "edge = model P(side) − book implied P(side) (de-vigged when both "
-            "sides are quoted). Advisory output only; not betting advice."
+            "sides are quoted). The model probability is the market-blind "
+            "projection; the book line is compared after it. Advisory output "
+            "only; not betting advice."
         ),
         "props": filtered[:limit],
     }

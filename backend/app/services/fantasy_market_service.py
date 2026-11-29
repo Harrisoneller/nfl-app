@@ -1,22 +1,16 @@
-"""Fantasy market consensus — ADP + trending, blended into projection ranks.
+"""Fantasy market context — ADP + trending, shown beside projection ranks.
 
-The fantasy market has its own "closing line": Average Draft Position. It
-aggregates thousands of drafters' priors on role, health, and talent — exactly
-the context a pure stat model can't see (holdouts, camp reports, coaching-staff
-signals). This service:
+Projected points are market-blind. This service does not shrink a fantasy
+total toward ADP. The live leaderboard does not call ``apply_adp_anchor``.
 
 1. Ingests FantasyFootballCalculator ADP (free, keyless; 12-team, per scoring
-   format) and Sleeper trending adds (24h add counts — the in-season "market
-   momentum" of fantasy).
+   format) and Sleeper trending adds (24h add counts — display only).
 2. Matches rows to our players by normalized name (+ position tiebreak).
 3. Exposes, per player: ``adp``, ``adp_overall_rank``, ``adp_pos_rank``,
    ``trending_adds``, ``value_vs_adp`` (market rank − model rank; positive =
    the market drafts them LATER than our model ranks them, i.e. model sees
-   value), and a ``consensus_rank_score`` blending model and market ranks.
-
-The market weight in the rank blend decays as real games accumulate: ADP is a
-strong prior in August and mostly noise by November, when observed usage has
-taken over — the same prior→evidence handoff the Bayesian player engine uses.
+   value). ``sort=consensus`` can order rows by a model+ADP rank score. That
+   sort does not change the point totals.
 
 All external pulls are best-effort and cached via artifact_cache; a dead source
 degrades to model-only ranks with no error surfaced to the product.
@@ -206,15 +200,18 @@ def apply_adp_anchor(
     *,
     weeks_played: int,
 ) -> list[dict[str, Any]]:
-    """Return anchored copies of leaderboard rows (input rows untouched —
-    they belong to a shared cache).
+    """Retired shrink of fantasy totals toward an ADP rank. Not on the live board.
+
+    A direct call still moves mean/per_game/p10/p90 so tests can prove the old
+    adjustment would have changed a number. ``projection_leaderboard`` does
+    not call this, and no registry flag turns it back on.
 
     For every scoring format: build the model's per-game points curve per
     position, look up each player's ADP positional rank on that curve, and
     shrink mean/per_game/p10/p90 proportionally with weight
     ``adp_weight(weeks_played)``. Rows without ADP (or with a position
-    mismatch) pass through unchanged. Each anchored fantasy block records the
-    adjustment under ``adp_anchor`` for transparency.
+    mismatch) pass through unchanged. Each adjusted fantasy block records the
+    adjustment under ``adp_anchor``.
     """
     if not rows or not adp_map:
         return rows

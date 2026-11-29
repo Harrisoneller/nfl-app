@@ -280,17 +280,13 @@ export function PlayerGamePredictionsCard({ playerId }: { playerId: string }) {
                 {cols.map((k) => {
                   const p = g.predicted[k];
                   if (!p) return <td key={k} className="pr-3">—</td>;
-                  const anchorNote = p.market_anchor
-                    ? ` · anchored to market line ${p.market_anchor.line} (${p.market_anchor.books} books, raw ${p.market_anchor.raw_mean})`
-                    : "";
                   return (
                     <td
                       key={k}
                       className="pr-3 tabular-nums"
-                      title={`80% range: ${fmt(p.interval_80?.[0])}–${fmt(p.interval_80?.[1])}${p.anytime_prob != null ? ` · P(≥1) ${(p.anytime_prob * 100).toFixed(0)}%` : ""}${anchorNote}`}
+                      title={`80% range: ${fmt(p.interval_80?.[0])}–${fmt(p.interval_80?.[1])}${p.anytime_prob != null ? ` · P(≥1) ${(p.anytime_prob * 100).toFixed(0)}%` : ""}`}
                     >
                       {fmt(p.predicted)}
-                      {p.market_anchor && <span className="text-[9px] ml-0.5" aria-label="market-anchored">⚓</span>}
                       <span className="text-[9px] text-muted ml-1">({fmt(p.low)}–{fmt(p.high)})</span>
                     </td>
                   );
@@ -309,6 +305,8 @@ export function PlayerGamePredictionsCard({ playerId }: { playerId: string }) {
         tendencies); matchup grade from opponent positional defense (A = leaky,
         F = elite). Parentheses show the 50% range; hover for the 80% range and
         TD probabilities. Weather and injury status shift means when available.
+        These stat projections are market-blind: prop lines and ADP are not
+        inputs. A book line is compared only after the projection, to show edge.
       </p>
     </Card>
   );

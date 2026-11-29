@@ -50,7 +50,11 @@ log = get_logger(__name__)
 _nfl = NflDataPyAdapter()
 
 CACHE_TTL = 60 * 30  # 30 min
-MODEL_VERSION = f"{engine.MODEL_VERSION}+{opp_model.MODEL_VERSION}"
+# Live player numbers are market-blind. Lines, odds, props, ADP, and
+# prediction-market prices are not inputs, priors, blend weights, or fit
+# targets. The suffix is a constant, not a registry value or admin setting.
+MARKET_BASIS = "market-blind"
+MODEL_VERSION = f"{engine.MODEL_VERSION}+{opp_model.MODEL_VERSION}+{MARKET_BASIS}"
 
 # Per-position stat kits to project (fantasy points are derived, not modeled).
 POSITION_STATS: dict[str, list[str]] = {
@@ -629,13 +633,10 @@ def _apply_player_input_levers(
 
 
 def _anchor_from_consensus_item(item: dict[str, Any]) -> tuple[str, dict[str, Any]] | None:
-    """One props-consensus row → (stat, anchor payload) or None.
+    """Retired helper. Not called by next-game, weekly, season, or over-prob.
 
-    Volume/yardage stats anchor off (line, de-vigged over price). Scoring stats
-    (TDs, INTs) anchor off the price too: a 0.5 line is a threshold, not a
-    median, but line + P(over) inverts to a market-implied Poisson rate
-    (engine.poisson_rate_from_over_prob) — so they're no longer excluded, they
-    just REQUIRE a usable price (enforced in _project_stat_for_game).
+    Kept so a regression test can spy the name. Live projections do not turn
+    a consensus prop row into an input.
     """
     stat = PROP_MARKET_TO_STAT.get(item.get("market") or "")
     if not stat or stat.startswith("__") or item.get("line") is None:
@@ -653,39 +654,25 @@ def _anchor_from_consensus_item(item: dict[str, Any]) -> tuple[str, dict[str, An
 
 
 def _market_anchors(db: Session, full_name: str) -> dict[str, dict[str, Any]]:
-    """{stat: {line, books, over_prob}} from the latest consensus prop lines
-    for this player's upcoming game. Best-effort — empty when books haven't
-    posted."""
-    try:
-        from . import player_props_service as props  # lazy: avoids import cycle
+    """Retired. Always empty, and it does not read props or the Odds API.
 
-        rows = props._latest_rows(db, player_name=full_name)  # noqa: SLF001
-        consensus = props._consensus(rows)  # noqa: SLF001
-    except Exception:  # noqa: BLE001
-        return {}
-    out: dict[str, dict[str, Any]] = {}
-    for item in consensus:
-        pair = _anchor_from_consensus_item(item)
-        if pair:
-            out[pair[0]] = pair[1]
-    return out
-
-
-# How hard we pull a next-game mean toward the market-implied value: 12% per
-# book, capped by stat class. The market is the best public forecast — we only
-# keep the share of our disagreement the evidence can support (spec: "treat the
-# market as the prior and the model as the attempt to find where it's wrong").
-# Scoring rates come from inverting a threshold price (noisier than a
-# median-ish yardage line), so their cap is lower.
-_ANCHOR_WEIGHT_PER_BOOK = 0.12
-_ANCHOR_WEIGHT_CAP = 0.40
-_ANCHOR_WEIGHT_CAP_SCORING = 0.30
+    The live next-game path does not call this. A registry row or admin
+    setting cannot turn the old prop blend back on: there is no flag, and
+    this function no longer loads a line.
+    """
+    del db, full_name
+    return {}
 
 
 def _anchor_target(
     stat: str, anchor: dict[str, Any], sd: float,
 ) -> tuple[float, float] | None:
-    """(market_target_mean, weight_cap) for one stat, or None if unanchorable."""
+    """Retired target math. Not called by any live projection path.
+
+    A direct call still returns a market target so tests can prove the old
+    blend would have moved a number. Nothing in the request path calls it,
+    and no registry value reaches a projection through it.
+    """
     line = float(anchor["line"])
     over_prob = anchor.get("over_prob")
     if engine.STAT_CLASS.get(stat) == "scoring":
@@ -708,7 +695,6 @@ def _project_stat_for_game(
     defense_factor: float,
     weather: dict | None,
     inj_mult: float,
-    anchor: dict[str, Any] | None = None,
     opp: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
     """One stat × one game → distribution + product-facing fields.
@@ -718,9 +704,12 @@ def _project_stat_for_game(
     is used and the headline ``predicted`` is the **median**. Otherwise the
     posterior × environment path below runs (TDs, INTs, thin histories, and
     players with admin input levers).
+
+    The distribution is market-blind. There is no prop-line argument: a book
+    line is compared only after this returns, to show edge.
     """
     if opp is not None and stat in opp_model.SUPPORTED_STATS:
-        out = _project_stat_opportunity(stat, env, weather, inj_mult, anchor, opp)
+        out = _project_stat_opportunity(stat, env, weather, inj_mult, opp)
         if out is not None:
             return out
     env_mult = engine.game_environment_multiplier(
@@ -733,24 +722,6 @@ def _project_stat_for_game(
     mean = post.mean * env_mult * w_mult * inj_mult
     sd = post.game_sd  # multipliers shift the mean; week-to-week noise stays
 
-    market_anchor: dict[str, Any] | None = None
-    if anchor is not None and mean > 0:
-        target = _anchor_target(stat, anchor, sd)
-        if target is not None:
-            target_mean, cap = target
-            from . import param_registry as _pr
-            k = min(cap, _pr.value("props.anchor_weight_per_book") * anchor["books"])
-            raw_mean = mean
-            mean = mean + k * (target_mean - mean)
-            market_anchor = {
-                "line": anchor["line"],
-                "target_mean": round(target_mean, 2),
-                "over_prob": anchor.get("over_prob"),
-                "books": anchor["books"],
-                "weight": round(k, 2),
-                "raw_mean": round(raw_mean, 2),
-            }
-
     lo50, hi50 = engine.stat_interval(mean, sd, 0.50)
     lo80, hi80 = engine.stat_interval(mean, sd, 0.80)
     out = {
@@ -762,8 +733,6 @@ def _project_stat_for_game(
         "interval_80": [_round_for_stat(stat, lo80), _round_for_stat(stat, hi80)],
         "env_multiplier": round(env_mult, 3),
     }
-    if market_anchor is not None:
-        out["market_anchor"] = market_anchor
     if stat in engine.TD_STATS:
         out["anytime_prob"] = round(engine.anytime_td_prob(mean), 3)
     return out
@@ -774,7 +743,6 @@ def _project_stat_opportunity(
     env: dict[str, Any],
     weather: dict | None,
     inj_mult: float,
-    anchor: dict[str, Any] | None,
     opp: dict[str, Any],
 ) -> dict[str, Any] | None:
     exp_for = float(env.get("exp_pts_for") or 0.0)
@@ -786,30 +754,11 @@ def _project_stat_opportunity(
     )
     if proj is None:
         return None
+    # Quantile grid is the opportunity model's, unshifted. Prop lines do not
+    # move the center.
     q = dict(proj["quantiles"])
     mean = float(proj["mean"])
     sd = float(proj["sd"])
-
-    market_anchor: dict[str, Any] | None = None
-    if anchor is not None and mean > 0:
-        target = _anchor_target(stat, anchor, sd)
-        if target is not None:
-            target_mean, cap = target
-            from . import param_registry as _pr
-            k = min(cap, _pr.value("props.anchor_weight_per_book") * anchor["books"])
-            shift = k * (target_mean - mean)
-            # Shift the whole quantile function: the market moves the center,
-            # the skew stays ours.
-            q = {lvl: max(0.0, v + shift) for lvl, v in q.items()}
-            market_anchor = {
-                "line": anchor["line"],
-                "target_mean": round(target_mean, 2),
-                "over_prob": anchor.get("over_prob"),
-                "books": anchor["books"],
-                "weight": round(k, 2),
-                "raw_mean": round(mean, 2),
-            }
-            mean = max(0.0, mean + shift)
 
     med = q[0.5]
     out = {
@@ -833,8 +782,6 @@ def _project_stat_opportunity(
             "structural": round(float(proj["hat"]), 2),
         },
     }
-    if market_anchor is not None:
-        out["market_anchor"] = market_anchor
     return out
 
 
@@ -846,7 +793,7 @@ async def player_game_predictions(
     # Cache key embeds the admin-override version so a new override is served
     # immediately (stale entries orphan + TTL out).
     cache_key = (
-        f"player_game_preds_v2:{player_id}:{season}"
+        f"player_game_preds_v3:{player_id}:{season}"
         f":{overrides_service.version(db)}"
     )
     if (cached := cache.get(cache_key)) is not None:
@@ -903,10 +850,6 @@ async def player_game_predictions(
     injury_status = (player.metadata_json or {}).get("injury_status")
     inj_mult = injury_multiplier(injury_status)
 
-    # Market anchors: consensus prop lines for this player's next game (when
-    # books have posted them). Blended into the next-game means below.
-    anchors = _market_anchors(db, player.full_name)
-
     # Batch weather for the slate (best-effort).
     try:
         from . import weather_service
@@ -925,7 +868,7 @@ async def player_game_predictions(
     ov_by_week = overrides_service.player_overrides_by_week(db, season)
 
     games_out = []
-    for gi, env in enumerate(envs):
+    for env in envs:
         weather = forecasts.get(env["game_id"], {"available": False})
         predicted: dict[str, dict[str, Any]] = {}
         stat_means: dict[str, float] = {}
@@ -939,9 +882,7 @@ async def player_game_predictions(
             if stat in ("passing_yards", "rushing_yards", "receiving_yards"):
                 rep_def_factor = d_factor
             predicted[stat] = _project_stat_for_game(
-                post, stat, env, d_factor, weather, inj_mult,
-                anchor=anchors.get(stat) if gi == 0 else None,
-                opp=opp,
+                post, stat, env, d_factor, weather, inj_mult, opp=opp,
             )
             stat_means[stat] = float(predicted[stat]["mean"])
             stat_sds[stat] = float(predicted[stat]["sd"])
@@ -991,7 +932,10 @@ async def player_game_predictions(
         "team": team_id,
         "season": season,
         "model_version": MODEL_VERSION,
-        "projection_basis": opp_model.MODEL_VERSION if opp else engine.MODEL_VERSION,
+        "projection_basis": (
+            f"{opp_model.MODEL_VERSION}+{MARKET_BASIS}" if opp
+            else f"{engine.MODEL_VERSION}+{MARKET_BASIS}"
+        ),
         "evidence": evidence,
         "role": {"depth_chart_order": depth, "multiplier": round(role_mult, 2)},
         "input_levers": input_levers,
@@ -1008,7 +952,7 @@ async def player_season_projection(
     season = season or current_or_upcoming_season()
     # Overrides version: input levers (usage shares etc.) reshape this response.
     cache_key = (
-        f"player_season_proj_v2:{player_id}:{season}"
+        f"player_season_proj_v3:{player_id}:{season}"
         f":{overrides_service.version(db)}"
     )
     if (cached := cache.get(cache_key)) is not None:
@@ -1166,8 +1110,12 @@ PROP_MARKET_TO_STAT: dict[str, str] = {
 async def stat_over_probability(
     db: Session, player_id: str, stat: str, line: float, season: int | None = None,
 ) -> dict[str, Any]:
-    """P(stat > line) in the player's NEXT game, from the same distribution the
-    projections ship. `stat="__anytime_td__"` returns the anytime-TD prob."""
+    """P(stat > line) in the player's NEXT game, from the unanchored distribution.
+
+    The line is a threshold applied after the projection. It is not an input
+    to the mean, the quantile grid, or the SD. `stat="__anytime_td__"` returns
+    the anytime-TD prob from that same distribution.
+    """
     preds = await player_game_predictions(db, player_id, season)
     games = preds.get("games") or []
     if not games:
@@ -1273,20 +1221,16 @@ async def projection_leaderboard(
     composite. Built in bulk and served from cache."""
     season = season or current_or_upcoming_season()
     scoring = scoring if scoring in engine.SCORING_FORMATS else "ppr"
-    cache_key = f"projection_leaderboard_v2:{season}:{overrides_service.version(db)}"
+    cache_key = f"projection_leaderboard_v3:{season}:{overrides_service.version(db)}"
     board: dict[str, Any] | None = cache.get(cache_key)
     if board is None or not isinstance(board, dict):
         board = await _build_leaderboard_rows(db, season)
         cache.set(cache_key, board, CACHE_TTL)
     rows = board["rows"]
 
-    # ---- Season-level market anchor (the board-rank fix) --------------------
-    # Shrink every fantasy projection toward the ADP-implied level BEFORE
-    # sorting, so the board's ordering itself is market-aware — a player the
-    # model loves but the market fades lands between the two views instead of
-    # a market-blind #3 overall. Runs before admin overrides (overrides
-    # replace values outright and must win). Best-effort: dead ADP source →
-    # pure model board, unchanged.
+    # Fantasy totals below are the model's. ADP is fetched only so the
+    # response can show it (and the optional consensus sort can order rows).
+    # It does not scale means, quantiles, or per-game points.
     from . import fantasy_market_service  # late import: no cycle back into us
 
     weeks_played = 0
@@ -1295,9 +1239,6 @@ async def projection_leaderboard(
             0, 17 - max(int(r.get("games_remaining") or 17) for r in rows)
         )
     adp_map = await fantasy_market_service.adp_board(db, scoring, season)
-    rows = fantasy_market_service.apply_adp_anchor(
-        rows, adp_map, weeks_played=weeks_played,
-    )
 
     # Season-scoped admin overrides (week IS NULL): direct season fantasy-point
     # totals, applied on row copies so the shared cached board stays pristine.
@@ -1348,10 +1289,10 @@ async def projection_leaderboard(
         for i, r in enumerate(filtered[: max(1, min(limit, 300))])
     ]
 
-    # Fantasy-market context (ADP + Sleeper trending) rides along on every
-    # response; sort="consensus" additionally orders by the blended
-    # model+market rank. Best-effort — dead sources leave market fields null.
-    # (adp_map fetched above, before the season anchor.)
+    # Fantasy-market context (ADP + Sleeper trending) is display, attached
+    # after the points are final. sort="consensus" can reorder rows; it does
+    # not change the projected totals. Best-effort — dead sources leave
+    # market fields null.
     fantasy_market_service.attach_market_context(
         out_rows, adp_map, weeks_played=weeks_played,
     )
@@ -1744,25 +1685,13 @@ def _tier_label(pos: str, rank: int) -> str:
 
 
 def _bulk_market_anchors(db: Session) -> dict[str, dict[str, dict[str, Any]]]:
-    """{player_name_lower: {stat: {line, books}}} for the whole upcoming slate
-    in ONE snapshot query — the bulk counterpart of ``_market_anchors``."""
-    try:
-        from . import player_props_service as props  # lazy: avoids import cycle
+    """Retired. Always empty, and it does not read props or the Odds API.
 
-        rows = props._latest_rows(db)  # noqa: SLF001
-        consensus = props._consensus(rows)  # noqa: SLF001
-    except Exception:  # noqa: BLE001
-        return {}
-    out: dict[str, dict[str, dict[str, Any]]] = {}
-    for item in consensus:
-        pair = _anchor_from_consensus_item(item)
-        if pair is None:
-            continue
-        name = (item.get("player_name") or "").strip().lower()
-        if not name:
-            continue
-        out.setdefault(name, {})[pair[0]] = pair[1]
-    return out
+    The weekly board does not call this. Same hard stop as ``_market_anchors``:
+    no snapshot query, so a config change cannot feed lines back into the slate.
+    """
+    del db
+    return {}
 
 
 async def weekly_projection_board(
@@ -1784,7 +1713,7 @@ async def weekly_projection_board(
     season = season or current_or_upcoming_season()
     scoring = scoring if scoring in engine.SCORING_FORMATS else "ppr"
     cache_key = (
-        f"weekly_board_v1:{season}:{week or 'next'}:{overrides_service.version(db)}"
+        f"weekly_board_v2:{season}:{week or 'next'}:{overrides_service.version(db)}"
     )
     board: list[dict[str, Any]] | None = cache.get(cache_key)
     slate_week: int | None = cache.get(f"{cache_key}:week")
@@ -1805,7 +1734,6 @@ async def weekly_projection_board(
             slate_week = min(weeks) if weeks else None
         else:
             slate_week = week
-        anchors_by_name = _bulk_market_anchors(db)
         slate_ovs = (
             overrides_service.player_week_overrides(db, season, int(slate_week))
             if slate_week is not None else {}
@@ -1854,7 +1782,6 @@ async def weekly_projection_board(
                 }
             inj_mult = injury_multiplier(base["injury_status"])
             weather = forecasts.get(env["game_id"], {"available": False})
-            anchors = anchors_by_name.get(player.full_name.strip().lower(), {})
 
             opp = _opp_inputs(
                 opp_ctx, c.get("gsis_id"), player.team_id, role_mult, c.get("input_levers"),
@@ -1865,8 +1792,7 @@ async def weekly_projection_board(
             for stat, post in posteriors.items():
                 d_factor = _defense_factor(def_factors, env["opponent"], stat, pos)
                 predicted[stat] = _project_stat_for_game(
-                    post, stat, env, d_factor, weather, inj_mult,
-                    anchor=anchors.get(stat), opp=opp,
+                    post, stat, env, d_factor, weather, inj_mult, opp=opp,
                 )
                 stat_means[stat] = float(predicted[stat]["mean"])
                 stat_sds[stat] = float(predicted[stat]["sd"])
