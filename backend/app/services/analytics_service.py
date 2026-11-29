@@ -105,6 +105,51 @@ TEAM_METRICS: list[tuple[str, str, bool]] = [
     ("sacks_per_game", "pbp_def", True),
     ("turnover_margin_per_game", "pbp_team", True),
     ("pass_rate_neutral", "pbp_team", True),
+    # Phase splits. Missing keys are skipped until the worker materializes them.
+    # Defense rates: lower allowed is better, so the percentile ranks a stingy unit high.
+    ("off_pass_success_rate", "pbp_off", True),
+    ("def_pass_epa_per_play", "pbp_def", False),
+    ("def_pass_success_rate", "pbp_def", False),
+    ("off_rush_success_rate", "pbp_off", True),
+    ("def_rush_epa_per_play", "pbp_def", False),
+    ("def_rush_success_rate", "pbp_def", False),
+    ("off_early_epa_per_play", "pbp_off", True),
+    ("off_early_success_rate", "pbp_off", True),
+    ("def_early_epa_per_play", "pbp_def", False),
+    ("def_early_success_rate", "pbp_def", False),
+    ("off_late_epa_per_play", "pbp_off", True),
+    ("off_late_success_rate", "pbp_off", True),
+    ("def_late_epa_per_play", "pbp_def", False),
+    ("def_late_success_rate", "pbp_def", False),
+    ("off_rz_epa_per_play", "pbp_off", True),
+    ("off_rz_success_rate", "pbp_off", True),
+    ("def_rz_epa_per_play", "pbp_def", False),
+    ("def_rz_success_rate", "pbp_def", False),
+    ("adj_off_pass_epa_per_play", "pbp_off", True),
+    ("adj_def_pass_epa_per_play", "pbp_def", False),
+    ("adj_off_pass_success_rate", "pbp_off", True),
+    ("adj_def_pass_success_rate", "pbp_def", False),
+    ("adj_off_rush_epa_per_play", "pbp_off", True),
+    ("adj_def_rush_epa_per_play", "pbp_def", False),
+    ("adj_off_rush_success_rate", "pbp_off", True),
+    ("adj_def_rush_success_rate", "pbp_def", False),
+    ("adj_off_early_epa_per_play", "pbp_off", True),
+    ("adj_def_early_epa_per_play", "pbp_def", False),
+    ("adj_off_early_success_rate", "pbp_off", True),
+    ("adj_def_early_success_rate", "pbp_def", False),
+    ("adj_off_late_epa_per_play", "pbp_off", True),
+    ("adj_def_late_epa_per_play", "pbp_def", False),
+    ("adj_off_late_success_rate", "pbp_off", True),
+    ("adj_def_late_success_rate", "pbp_def", False),
+    ("adj_off_rz_epa_per_play", "pbp_off", True),
+    ("adj_def_rz_epa_per_play", "pbp_def", False),
+    ("adj_off_rz_success_rate", "pbp_off", True),
+    ("adj_def_rz_success_rate", "pbp_def", False),
+    ("fourth_down_go_rate", "pbp_team", True),
+    ("pressure_rate", "pbp_def", True),
+    ("off_explosive_split_rate", "pbp_off", True),
+    ("def_explosive_split_rate", "pbp_def", False),
+    ("sack_rate", "pbp_def", True),
 ]
 
 
@@ -136,6 +181,92 @@ async def _team_pbp_aggregates(
         return await _compute_team_pbp_aggregates_cached(season, key)
 
 
+def _mean_or_none(series: pd.Series) -> float | None:
+    vals = pd.to_numeric(series, errors="coerce").dropna()
+    if len(vals) == 0:
+        return None
+    return float(vals.mean())
+
+
+def _put_metric(row: dict[str, float], key: str, value: float | None) -> None:
+    if value is not None:
+        row[key] = value
+
+
+def _add_phase_rates(out: dict[str, dict[str, float]], pbp: pd.DataFrame) -> None:
+    """EPA and success rate by phase. Does not overwrite the existing pass/rush EPA keys.
+
+    Runs on the pass/run frame the rest of the aggregate already uses, so it
+    does not load play-by-play a second time. The worker materializes the
+    result; the request path only reads it.
+    """
+    if pbp is None or len(pbp) == 0 or "epa" not in pbp.columns:
+        return
+    slices: dict[str, pd.DataFrame] = {}
+    if "play_type" in pbp.columns:
+        slices["pass"] = pbp[pbp["play_type"] == "pass"]
+        slices["rush"] = pbp[pbp["play_type"] == "run"]
+    if "down" in pbp.columns:
+        down = pd.to_numeric(pbp["down"], errors="coerce")
+        slices["early"] = pbp[down.isin([1, 2])]
+        slices["late"] = pbp[down.isin([3, 4])]
+    if "yardline_100" in pbp.columns:
+        yard = pd.to_numeric(pbp["yardline_100"], errors="coerce")
+        slices["rz"] = pbp[yard <= 20]
+    # Pass and rush EPA for the offense are already stored under the original names.
+    skip_off_epa = {"pass", "rush"}
+    for name, frame in slices.items():
+        if frame is None or len(frame) == 0:
+            continue
+        has_success = "success" in frame.columns
+        for tm, plays in frame.groupby("posteam"):
+            if not tm:
+                continue
+            row = out.setdefault(tm, {})
+            if name not in skip_off_epa:
+                _put_metric(row, f"off_{name}_epa_per_play", _mean_or_none(plays["epa"]))
+            if has_success:
+                _put_metric(row, f"off_{name}_success_rate", _mean_or_none(plays["success"]))
+        if "defteam" not in frame.columns:
+            continue
+        for tm, plays in frame.groupby("defteam"):
+            if not tm:
+                continue
+            row = out.setdefault(tm, {})
+            _put_metric(row, f"def_{name}_epa_per_play", _mean_or_none(plays["epa"]))
+            if has_success:
+                _put_metric(row, f"def_{name}_success_rate", _mean_or_none(plays["success"]))
+
+
+def _add_style_rates(out: dict[str, dict[str, float]], raw: pd.DataFrame) -> None:
+    """4th-down go rate on the situation the H2H chip uses.
+
+    4th and 1–4, between the opponent 45 and the opponent 25, and not
+    trailing by more than 16. Go = pass or run. The chip stays hidden until
+    this rate exists, so a looser go-rate is not stored in its place.
+    """
+    need = {"down", "ydstogo", "yardline_100", "play_type", "posteam", "posteam_score", "defteam_score"}
+    if raw is None or len(raw) == 0 or not need.issubset(raw.columns):
+        return
+    down = pd.to_numeric(raw["down"], errors="coerce")
+    ytg = pd.to_numeric(raw["ydstogo"], errors="coerce")
+    yard = pd.to_numeric(raw["yardline_100"], errors="coerce")
+    off_score = pd.to_numeric(raw["posteam_score"], errors="coerce")
+    def_score = pd.to_numeric(raw["defteam_score"], errors="coerce")
+    spot = (
+        (down == 4)
+        & ytg.between(1, 4)
+        & yard.between(25, 45)
+        & ((off_score - def_score) >= -16)
+    )
+    fourth = raw[spot]
+    for tm, plays in fourth.groupby("posteam"):
+        if not tm or len(plays) < 5:
+            continue
+        goes = plays["play_type"].isin(["pass", "run"])
+        out.setdefault(tm, {})["fourth_down_go_rate"] = float(goes.mean())
+
+
 async def compute_team_pbp_aggregates(season: int) -> dict[str, dict[str, float]]:
     """Compute aggregates from PBP (worker ingest path — loads parquet once)."""
     pbp = await _nfl.pbp_df(season)
@@ -147,6 +278,9 @@ async def compute_team_pbp_aggregates(season: int) -> dict[str, dict[str, float]
         if col in pbp.columns:
             pbp[col] = pbp[col].map(lambda x: canonical_team(x) if isinstance(x, str) else x)
 
+    # Punts and kicks stay on this frame so 4th-down go rate can see them.
+    # The pass/run frame below is what EPA and success rates are built from.
+    style_source = pbp
     pbp = pbp[pbp["play_type"].isin(["pass", "run"])]
     teams = sorted(set(pbp["posteam"].dropna().unique()) | set(pbp["defteam"].dropna().unique()))
     out: dict[str, dict[str, float]] = {tm: {} for tm in teams}
@@ -162,6 +296,7 @@ async def compute_team_pbp_aggregates(season: int) -> dict[str, dict[str, float]
         out[tm]["off_pass_epa_per_play"] = float(passes["epa"].mean()) if len(passes) else None
         out[tm]["off_rush_epa_per_play"] = float(runs["epa"].mean()) if len(runs) else None
         out[tm]["off_explosive_play_rate"] = float((plays["yards_gained"] >= 20).mean())
+        # One trip per drive that reaches the opponent 20, not one row per play.
         rz = plays[plays["yardline_100"] <= 20]
         rz_drives = rz.groupby(["game_id", "drive"]).agg({"touchdown": "max"})
         out[tm]["off_red_zone_td_pct"] = float(rz_drives["touchdown"].mean()) if len(rz_drives) else None
@@ -218,6 +353,9 @@ async def compute_team_pbp_aggregates(season: int) -> dict[str, dict[str, float]
             if f is not None and c is not None:
                 row["turnover_margin_per_game"] = round(f - c, 3)
 
+    _add_phase_rates(out, pbp)
+    _add_style_rates(out, style_source)
+
     # Opponent-adjusted EPA core (ridge pass) + CPOE / PROE / neutral pace.
     # Prior season's materialized adjusted values stabilize weeks 1–4; the
     # materialized-only load can't recurse into a live PBP compute.
@@ -228,6 +366,14 @@ async def compute_team_pbp_aggregates(season: int) -> dict[str, dict[str, float]
         adjusted = epa_adjust_service.compute_adjusted_metrics(pbp, prior=prior or None)
         for tm, metrics in adjusted.items():
             out.setdefault(tm, {}).update(metrics)
+        # H2H v1 splits: simple opponent adjustment, not ridge. Same PBP load.
+        for bundle in (
+            epa_adjust_service.simple_phase_metrics(pbp),
+            epa_adjust_service.explosive_split_rates(pbp),
+            epa_adjust_service.sack_rates(pbp),
+        ):
+            for tm, metrics in bundle.items():
+                out.setdefault(tm, {}).update(metrics)
     except Exception as e:  # noqa: BLE001 — adjusted layer must never sink base aggregates
         log.warning("epa_adjust_failed", season=season, error=str(e)[:200])
 
@@ -241,17 +387,55 @@ async def _compute_team_pbp_aggregates_cached(season: int, key: str) -> dict[str
     return out
 
 
+async def _aggregate_revision(season: int) -> str:
+    """Max aggregate ``synced_at`` for a season, cached briefly.
+
+    Completed-season profiles are otherwise cached forever. Keying them on
+    this revision lets a worker materialize (new phase rates, adjusted EPA)
+    show up on the next read without a manual cache flush. The lookup is a
+    single indexed aggregate, not a play-by-play read.
+    """
+    key = f"team_agg_rev:{season}"
+    if (v := cache.get(key)) is not None:
+        return v
+    rev = "0"
+    try:
+        from sqlalchemy import func
+
+        from ..db import SessionLocal
+        from ..models.team_season_aggregate import TeamSeasonAggregate
+
+        db = SessionLocal()
+        try:
+            ts = (
+                db.query(func.max(TeamSeasonAggregate.synced_at))
+                .filter(TeamSeasonAggregate.season == season)
+                .scalar()
+            )
+            if ts is not None:
+                rev = ts.isoformat()
+        finally:
+            db.close()
+    except Exception as e:  # noqa: BLE001 — revision must not break the profile
+        log.debug("team_agg_rev_failed", season=season, error=str(e)[:160])
+        rev = "0"
+    cache.set(key, rev, 600)
+    return rev
+
+
 async def team_profile(team_id: str, season: int) -> dict[str, Any]:
     """Team season profile (metrics + percentile ranks), persisted in L2.
 
-    A completed season's profile never changes, so it's cached permanently and
-    survives restarts/redeploys; the active/upcoming season refreshes every few
-    hours. This removes the recompute-after-restart latency on team pages.
+    A completed season's profile never changes until its aggregate row is
+    rewritten, so the cache key includes that revision. The active season
+    also refreshes on a TTL. This removes the recompute-after-restart
+    latency on team pages without pinning a stale metric catalog.
     """
     ttl = None if season < current_or_upcoming_season() else CACHE_TTL
+    rev = await _aggregate_revision(season)
     return await artifact_cache.get_or_compute(
         kind="team_profile",
-        key=f"{team_id}:{season}",
+        key=f"{team_id}:{season}:{rev}",
         compute=lambda: _compute_team_profile(team_id, season),
         ttl_seconds=ttl,
         l1_ttl_seconds=CACHE_TTL,

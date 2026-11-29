@@ -71,10 +71,10 @@ export default function H2HScreen() {
               </Card>
             ) : null}
 
-            {data.decision_metrics?.length ? (
+            {(data.decision_metrics ?? []).filter((m) => !m.key.includes("market")).length ? (
               <Card>
                 <Txt variant="label">Decision metrics</Txt>
-                {data.decision_metrics.map((m) => (
+                {(data.decision_metrics ?? []).filter((m) => !m.key.includes("market")).map((m) => (
                   <View key={m.key} style={styles.row}>
                     <Txt style={{ flex: 1, color: colors.text }}>{m.label}</Txt>
                     {m.favored ? <Pill label={m.favored} tone="brand" /> : null}
@@ -88,7 +88,7 @@ export default function H2HScreen() {
 
             {data.profile?.deltas?.length ? (
               <Card>
-                <Txt variant="label">Statistical edges</Txt>
+                <Txt variant="label">Season rates</Txt>
                 {data.profile.deltas.slice(0, 12).map((d, i) => (
                   <View key={i} style={styles.row}>
                     <Txt style={{ flex: 1, color: colors.text }} numberOfLines={1}>
