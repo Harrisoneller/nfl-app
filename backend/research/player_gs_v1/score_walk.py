@@ -6,7 +6,10 @@ and the naive residual quantiles use kickoffs strictly before the week cutoff.
 
 from __future__ import annotations
 
+import csv
+import hashlib
 import json
+import time
 
 import numpy as np
 import pandas as pd
@@ -90,6 +93,7 @@ from .run_p7 import (
     primary_verdict,
     write_result,
 )
+from .run_p7 import OUT as P7_OUT
 from .script import simulate_script, team_box
 
 DROP_LIMIT = 0.02
@@ -176,6 +180,10 @@ def run_score() -> dict:
     clusters_b: list[str] = []
     pit_values: dict[tuple[str, str], list[float]] = {}
     reported_rows: list[dict] = []
+    stat_rows: list[dict] = []
+    player_rows: list[dict] = []
+    started = time.process_time()
+    wall_started = time.perf_counter()
     reasons = {
         "missing_prior": 0,
         "missing_card": 0,
@@ -288,6 +296,7 @@ def run_score() -> dict:
                 volume = volumes.get(team, {})
                 row_a = []
                 row_b = []
+                details = []
                 for stat in REPORT_STATS:
                     if not _reported(info, stat):
                         continue
@@ -296,9 +305,11 @@ def run_score() -> dict:
                     if not np.isfinite(value):
                         continue
                     pit_values.setdefault((str(player.position), stat), []).append(pit_midrank(draws, value))
+                    q50 = summary.get(f"{stat}_q50")
                     if all(f"{stat}_q{level}" in summary for level in ("05", "10", "25", "50", "75", "90", "95")):
                         reported_rows.append({
                             "stat": stat,
+                            "position": str(player.position),
                             "actual": value,
                             "q05": summary[f"{stat}_q05"],
                             "q10": summary[f"{stat}_q10"],
@@ -313,29 +324,54 @@ def run_score() -> dict:
                     scale = float(params["crps_scales"][stat])
                     new_q = ensemble_quantiles(draws)
                     new_crps = crps_from_quantiles(new_q, value)
+                    d_row_a = None
+                    opp_q50 = None
                     if stat in OPP_STATS:
                         opp_q = _opp_quantiles(profile, stat, volume, imp, signed)
                         if opp_q is None:
                             continue
-                        row_a.append((new_crps - crps_from_quantiles(opp_q, value)) / scale)
+                        d_row_a = (new_crps - crps_from_quantiles(opp_q, value)) / scale
+                        row_a.append(d_row_a)
+                        opp_q50 = float(opp_q[0.5])
                     ewm = history.stat_ewma(str(player.player_id), cutoff, stat, NAIVE_HALF_LIFE)
                     resid = residual_q.get((str(player.position), stat))
+                    d_row_b = None
                     if ewm is None or resid is None:
+                        if d_row_a is not None:
+                            details.append(_detail(
+                                season, week, gid, player, team, stat, value, q50, summary, opp_q50, d_row_a, None,
+                            ))
                         continue
                     naive_q = {level: float(ewm + shift) for level, shift in zip(QUANTILE_GRID, resid, strict=True)}
                     if stat in NAIVE_STATS:
-                        row_b.append((new_crps - crps_from_quantiles(naive_q, value)) / scale)
+                        d_row_b = (new_crps - crps_from_quantiles(naive_q, value)) / scale
+                        row_b.append(d_row_b)
+                    if d_row_a is not None or d_row_b is not None:
+                        details.append(_detail(
+                            season, week, gid, player, team, stat, value, q50, summary, opp_q50, d_row_a, d_row_b,
+                        ))
                 label = f"{int(season)}-{int(week)}"
+                stat_rows.extend(details)
                 if row_a:
-                    d_a.append(float(np.mean(row_a)))
+                    d_value = float(np.mean(row_a))
+                    d_a.append(d_value)
                     clusters_a.append(label)
                     scored_a += 1
+                    player_rows.append(_player_d(season, week, gid, player, team, "a", d_value, len(row_a)))
                 if row_b:
-                    d_b.append(float(np.mean(row_b)))
+                    d_value = float(np.mean(row_b))
+                    d_b.append(d_value)
                     clusters_b.append(label)
                     scored_b += 1
+                    player_rows.append(_player_d(season, week, gid, player, team, "b", d_value, len(row_b)))
+            print(f"scored {gid}", flush=True)
     n_eligible = int(len(eligible))
     drop_rate = dropped / n_eligible if n_eligible else 1.0
+    compute = {
+        "cpu_seconds": float(time.process_time() - started),
+        "wall_seconds": float(time.perf_counter() - wall_started),
+    }
+    _write_contrast_files(stat_rows, player_rows)
     if drop_rate > DROP_LIMIT or not d_b:
         payload = {
             "verdict": "VOID",
@@ -348,8 +384,10 @@ def run_score() -> dict:
             "n_scored_b": scored_b,
             "reported": coverage_block(reported_rows),
             "g4_drop_reasons": reasons,
+            "compute": compute,
         }
         write_result(payload)
+        _write_sha_manifest()
         return payload
     rng = bootstrap_rng()
     boots_a = webb_draws(np.asarray(d_a), np.asarray(clusters_a), rng)
@@ -386,9 +424,77 @@ def run_score() -> dict:
         },
         "reported": coverage_block(reported_rows),
         "g4_drop_reasons": reasons,
+        "compute": compute,
     }
     write_result(payload)
+    _write_sha_manifest()
     return payload
+
+
+def _detail(season, week, gid, player, team, stat, value, q50, summary, opp_q50, d_row_a, d_row_b) -> dict:
+    def cell(item):
+        return "" if item is None else item
+
+    return {
+        "season": int(season),
+        "week": int(week),
+        "game_id": gid,
+        "player_id": str(player.player_id),
+        "position": str(player.position),
+        "team": team,
+        "stat": stat,
+        "actual": value,
+        "q10": cell(summary.get(f"{stat}_q10")),
+        "q25": cell(summary.get(f"{stat}_q25")),
+        "q50": cell(q50),
+        "q75": cell(summary.get(f"{stat}_q75")),
+        "q90": cell(summary.get(f"{stat}_q90")),
+        "opp_q50": cell(opp_q50),
+        "d_row_a": cell(d_row_a),
+        "d_row_b": cell(d_row_b),
+    }
+
+
+def _player_d(season, week, gid, player, team, comparator, d_value, n_stats) -> dict:
+    return {
+        "season": int(season),
+        "week": int(week),
+        "game_id": gid,
+        "player_id": str(player.player_id),
+        "position": str(player.position),
+        "team": team,
+        "comparator": comparator,
+        "d": d_value,
+        "n_stats": int(n_stats),
+    }
+
+
+def _write_rows(path, rows: list[dict]) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fields = list(rows[0]) if rows else ["row"]
+    with path.open("w", newline="") as handle:
+        writer = csv.DictWriter(handle, fieldnames=fields)
+        writer.writeheader()
+        writer.writerows(rows)
+
+
+def _write_contrast_files(stat_rows: list[dict], player_rows: list[dict]) -> None:
+    _write_rows(P7_OUT / "per_stat_row_d.csv", stat_rows)
+    _write_rows(P7_OUT / "per_player_game_d.csv", player_rows)
+
+
+def _file_sha(path) -> str:
+    digest = hashlib.sha256()
+    with path.open("rb") as handle:
+        for chunk in iter(lambda: handle.read(1 << 20), b""):
+            digest.update(chunk)
+    return digest.hexdigest()
+
+
+def _write_sha_manifest() -> None:
+    names = ("per_stat_row_d.csv", "per_player_game_d.csv", "results.json", "report.md")
+    lines = [f"{_file_sha(P7_OUT / name)}  {name}\n" for name in names if (P7_OUT / name).is_file()]
+    (P7_OUT / "sha256.txt").write_text("".join(lines))
 
 
 def canon_team(team: object) -> str:

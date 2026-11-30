@@ -1,8 +1,7 @@
 """P7 scoring entrypoint.
 
 The run refuses unless the preregistration sha256 equals ``LOCKED_PREREG_SHA256``.
-That constant is a placeholder until QA locks the draft. This module does not
-score when it is imported.
+QA locked that digest. This module does not score when it is imported.
 """
 
 from __future__ import annotations
@@ -14,7 +13,7 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-LOCKED_PREREG_SHA256 = "PLACEHOLDER_QA_LOCK"
+LOCKED_PREREG_SHA256 = "3c15e5b7b6b90d9d951f608eeb0e64171dd0d1c55b9e90f19a658c0353bab83f"
 PREREG = Path(__file__).resolve().parent / "P7_PREREG.md"
 OUT = Path(__file__).resolve().parent / "outputs" / "p7"
 QUANTILE_GRID = (0.05, 0.10, 0.20, 0.30, 0.40, 0.50, 0.60, 0.70, 0.80, 0.90, 0.95)

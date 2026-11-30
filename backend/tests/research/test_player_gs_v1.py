@@ -30,6 +30,7 @@ from research.player_gs_v1.run_p7 import (
     crps_from_quantiles,
     holm_success,
     main,
+    prereg_sha256,
     pit_midrank,
     pit_uniformity,
     primary_verdict,
@@ -160,8 +161,17 @@ def test_package_source_has_no_network_and_no_banned_market_path():
             assert token not in text
 
 
-def test_runner_refuses_while_the_lock_is_a_placeholder():
-    assert LOCKED_PREREG_SHA256 == "PLACEHOLDER_QA_LOCK"
+def test_runner_scores_only_when_the_prereg_sha_matches(monkeypatch):
+    assert LOCKED_PREREG_SHA256 == "3c15e5b7b6b90d9d951f608eeb0e64171dd0d1c55b9e90f19a658c0353bab83f"
+    assert prereg_sha256() == LOCKED_PREREG_SHA256
+    called = []
+    monkeypatch.setattr(
+        "research.player_gs_v1.run_p7.score",
+        lambda: called.append(True) or {"verdict": "NOT_RUN"},
+    )
+    main()
+    assert called == [True]
+    monkeypatch.setattr("research.player_gs_v1.run_p7.LOCKED_PREREG_SHA256", "not-the-lock")
     with pytest.raises(SystemExit, match="refusing to score"):
         main()
 

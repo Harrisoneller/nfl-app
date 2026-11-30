@@ -301,8 +301,7 @@ class History:
         """Shrunk pre-cutoff pass-rate residual. Zero when the team has no history."""
         from .fit import _logit, pass_probability
 
-        part = plays[(plays["posteam"].eq(team)) & (pd.to_datetime(plays["kickoff_et"], utc=True) < pd.Timestamp(cutoff).tz_convert("UTC") if False else True)]
-        return 0.0 if part is None else self._proe_value(team, cutoff, plays, coef, _logit, pass_probability)
+        return self._proe_value(team, cutoff, plays, coef, _logit, pass_probability)
 
     def _proe_value(self, team, cutoff, plays, coef, _logit, pass_probability) -> float:
         limit = pd.Timestamp(cutoff)
