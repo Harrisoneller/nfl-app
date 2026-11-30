@@ -1,6 +1,6 @@
 # player-gs-v1 checkpoint
 
-The draft preregistration is `P7_PREREG.md`. `LOCKED_PREREG_SHA256` is still `PLACEHOLDER_QA_LOCK`. No 2019-2025 scoring has been run.
+The draft preregistration is `P7_PREREG.md`. `LOCKED_PREREG_SHA256` is still `PLACEHOLDER_QA_LOCK`. No 2019-2025 scoring has been run. Run 2 of the 2018 check is `outputs/dev_2018_coverage_run2.json`. `test_sentry_event_scrub` fails on this branch and passes on main `bb7e11a7` because main's test passes `LoggingIntegration(event_level=logging.ERROR)` and this branch's copy does not.
 
 Branch: `research/player-gs-v1`. Flag: `PLAYER_GS_V1_ENABLED = False`. Live `app/` does not import this package.
 

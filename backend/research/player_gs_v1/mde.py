@@ -9,8 +9,14 @@ The cluster-robust standard error of the mean uses the same (season, week)
 sum-of-deviations formula as ``run_p5._cluster_se``. The design effect is
 held fixed and the standard error is rescaled to the P7 eligible n.
 
-MDE is the smallest |mean d| whose normal 90% interval excludes zero:
-``1.6448536269514722 * SE``.
+The standard deviation is a proxy: it is the spread of PR57's
+refit-minus-incumbent player-game d, not the spread of player-gs-v1.
+
+``1.6448536269514722 * SE`` is the half-width of a normal 90% interval.
+It is not the minimum detectable effect. The MDE at 80% power is
+``(z_{1-alpha/2} + 0.842) * SE``. Alpha 0.10 (two-sided) uses
+z = 1.6448536269514722. The Holm first test uses alpha 0.05 (two-sided),
+z = 1.959963984540054.
 """
 
 from __future__ import annotations
@@ -26,6 +32,8 @@ COMMIT = "eeb6545f4301f76649aadf0d24410267f1906ef6"
 PLAYER_PATH = "backend/research/player_refit/outputs/per_player_game_d.csv"
 ROW_PATH = "backend/research/player_refit/outputs/per_stat_row_d.csv"
 Z90 = 1.6448536269514722
+Z95 = 1.959963984540054
+POWER_Z = 0.842
 OUT = Path(__file__).resolve().parent / "outputs" / "mde.json"
 
 
@@ -69,6 +77,7 @@ def compute(eligible_n: int) -> dict:
     se_new = float(sd * np.sqrt(deff / eligible_n))
     return {
         "source_commit": COMMIT,
+        "proxy": "sd is PR57 refit-minus-incumbent player-game d, not player-gs-v1 d",
         "source_player_game_rows": int(len(player)),
         "source_stat_rows": int(len(rows)),
         "player_game_matches_row_mean_max_abs": gap,
@@ -79,9 +88,16 @@ def compute(eligible_n: int) -> dict:
         "n_clusters": int(pd.Series(clusters).nunique()),
         "eligible_n": int(eligible_n),
         "se": se_new,
-        "z90": Z90,
-        "mde": float(Z90 * se_new),
-        "formula": "SE = sd(d) * sqrt(design_effect / n_eligible); MDE = 1.6448536269514722 * SE",
+        "z_alpha_10": Z90,
+        "z_holm_alpha_05": Z95,
+        "power_z_80": POWER_Z,
+        "ci90_half_width": float(Z90 * se_new),
+        "mde_alpha_10": float((Z90 + POWER_Z) * se_new),
+        "mde_holm_alpha_05": float((Z95 + POWER_Z) * se_new),
+        "formula": (
+            "SE = sd(d) * sqrt(design_effect / n_eligible); "
+            "MDE_80 = (z_{1-alpha/2} + 0.842) * SE"
+        ),
     }
 
 

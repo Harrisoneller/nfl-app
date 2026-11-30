@@ -1,0 +1,10 @@
+lineage,step,scope,n,removed,remaining
+p6_to_p7,0,P6 eligible_player_games.csv role-gated REG QB/RB/WR/TE; seasons 2016 2017 2019 2020 2021 2022 2023 2024 2025 2026; 2018 excluded,44788,0,44788
+p6_to_p7,1,drop 2016 (QB 512 RB 1156 WR 1820 TE 870),4358,4358,40430
+p6_to_p7,2,drop 2017 (QB 521 RB 1199 WR 1798 TE 947),4465,4465,35965
+p6_to_p7,3,drop 2026 through the weeks in that file (QB 326 RB 665 WR 1072 TE 580),2643,2643,33322
+p6_to_p7,4,P7 eligible_player_games.parquet regular season 2019-2025,33322,0,33322
+pr57,0,PR57 eligible keys depth-chart roster QB/RB/WR/TE seasons 2016 2017 2019-2025; not the P6 file,70094,0,70094
+pr57,1,role gate keeps at least two prior games and the share floor,52979,17115,52979
+pr57,2,scored player-games with a finite actual,39841,13138,39841
+pr57,3,missing-actual rows in results.json n_dropped; QA ruled these unscored not drops,13138,13138,39841

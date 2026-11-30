@@ -221,6 +221,48 @@ def simulate_script(
     }
 
 
+def enforce_attempt_floor(box: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Attempts are at least 1 when a draw has a passing touchdown or an interception.
+
+    The rule is a pure function of that draw. It does not draw another random
+    number, so it does not move the generator. The moved play is a scramble,
+    else a sack, else a designed run, else a kneel. If none of those exist,
+    one attempt is added. If the draw has a passing touchdown and no targets,
+    one target is added on that attempt.
+    """
+    attempts = np.asarray(box["attempts"], dtype=int).copy()
+    sacks = np.asarray(box["sacks"], dtype=int).copy()
+    scrambles = np.asarray(box["scrambles"], dtype=int).copy()
+    targets = np.asarray(box["targets"], dtype=int).copy()
+    pass_td = np.asarray(box["pass_td"], dtype=int)
+    interceptions = np.asarray(box["interceptions"], dtype=int)
+    designed = np.asarray(box["designed"], dtype=int).copy()
+    kneels = np.asarray(box["kneels"], dtype=int).copy()
+    short = ((pass_td + interceptions) > 0) & (attempts == 0)
+    from_scramble = short & (scrambles > 0)
+    from_sack = short & ~from_scramble & (sacks > 0)
+    from_designed = short & ~from_scramble & ~from_sack & (designed > 0)
+    from_kneel = short & ~from_scramble & ~from_sack & ~from_designed & (kneels > 0)
+    forced = short & ~from_scramble & ~from_sack & ~from_designed & ~from_kneel
+    scrambles = scrambles - from_scramble.astype(int)
+    sacks = sacks - from_sack.astype(int)
+    designed = designed - from_designed.astype(int)
+    kneels = kneels - from_kneel.astype(int)
+    attempts = attempts + (from_scramble | from_sack | from_designed | from_kneel | forced).astype(int)
+    need_target = (pass_td > 0) & (targets == 0) & (attempts > 0)
+    targets = targets + need_target.astype(int)
+    targets = np.minimum(targets, attempts)
+    out = dict(box)
+    out["attempts"] = attempts
+    out["sacks"] = sacks
+    out["scrambles"] = scrambles
+    out["designed"] = designed
+    out["kneels"] = kneels
+    out["targets"] = targets
+    out["carries"] = designed + kneels + scrambles
+    return out
+
+
 def team_box(side: dict[str, np.ndarray], params: dict, rng: np.random.Generator) -> dict[str, np.ndarray]:
     """Sacks, scrambles, attempts, carries, targets, and touchdowns for one team."""
     plays = side["plays"].astype(int)
@@ -245,7 +287,7 @@ def team_box(side: dict[str, np.ndarray], params: dict, rng: np.random.Generator
     int_p = float(np.clip(params["int_per_dropback"], 0.0, 0.15))
     interceptions = rng.binomial(dropbacks, int_p)
     trail = side["trail_db"].astype(int)
-    return {
+    return enforce_attempt_floor({
         "plays": plays,
         "dropbacks": dropbacks,
         "attempts": attempts,
@@ -260,4 +302,4 @@ def team_box(side: dict[str, np.ndarray], params: dict, rng: np.random.Generator
         "rush_td": rush_td,
         "interceptions": interceptions,
         "trail_frac": np.divide(trail, np.maximum(dropbacks, 1)),
-    }
+    })

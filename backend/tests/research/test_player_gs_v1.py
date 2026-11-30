@@ -12,6 +12,7 @@ import pytest
 
 from research.player_gs_v1 import PLAYER_GS_V1_ENABLED
 from research.player_gs_v1.allocate import allocate_players, apply_injury, reconciliation_gap
+from research.player_gs_v1.script import enforce_attempt_floor
 from research.player_gs_v1.pins import FILE_SHA256, PinError, assert_allow, assert_v5_replay
 from research.player_gs_v1.run_p7 import (
     LOCKED_PREREG_SHA256,
@@ -200,6 +201,60 @@ def test_results_and_report_share_one_verdict(tmp_path, monkeypatch):
     report = (tmp_path / "report.md").read_text()
     assert stored["verdict"] == "INCONCLUSIVE"
     assert "Verdict: INCONCLUSIVE" in report
+
+
+def _all_scramble_box() -> dict[str, np.ndarray]:
+    """One draw: every dropback is a scramble, and the draw still has a score."""
+    return {
+        "plays": np.array([40]),
+        "dropbacks": np.array([5]),
+        "attempts": np.array([0]),
+        "sacks": np.array([0]),
+        "scrambles": np.array([5]),
+        "kneels": np.array([0]),
+        "designed": np.array([35]),
+        "carries": np.array([40]),
+        "targets": np.array([0]),
+        "off_td": np.array([1]),
+        "pass_td": np.array([1]),
+        "rush_td": np.array([0]),
+        "interceptions": np.array([1]),
+        "trail_frac": np.array([0.0]),
+    }
+
+
+def test_all_scramble_draw_gets_one_attempt_and_reconciles():
+    raw = _all_scramble_box()
+    fixed = enforce_attempt_floor(raw)
+    assert int(fixed["attempts"][0]) == 1
+    assert int(fixed["scrambles"][0]) == 4
+    assert int(fixed["sacks"][0]) == 0
+    assert int(fixed["targets"][0]) == 1
+    assert int(fixed["carries"][0]) == 39
+    assert int(raw["attempts"][0]) == 0
+    sack_only = _all_scramble_box()
+    sack_only["scrambles"] = np.array([0])
+    sack_only["sacks"] = np.array([5])
+    sack_only["pass_td"] = np.array([0])
+    sack_only["interceptions"] = np.array([1])
+    sack_fixed = enforce_attempt_floor(sack_only)
+    assert int(sack_fixed["attempts"][0]) == 1
+    assert int(sack_fixed["sacks"][0]) == 4
+    assert int(sack_fixed["targets"][0]) == 0
+    empty = _all_scramble_box()
+    empty["scrambles"] = np.array([0])
+    empty["sacks"] = np.array([0])
+    empty["designed"] = np.array([0])
+    empty["kneels"] = np.array([0])
+    empty["dropbacks"] = np.array([0])
+    empty["carries"] = np.array([0])
+    empty["plays"] = np.array([0])
+    empty_fixed = enforce_attempt_floor(empty)
+    assert int(empty_fixed["attempts"][0]) == 1
+    assert int(empty_fixed["targets"][0]) == 1
+    packed = allocate_players(fixed, _roster(), _params(), np.random.default_rng(11))
+    assert reconciliation_gap(packed) <= 1e-6
+    assert int(packed["_team"]["attempts_from_box"][0]) >= 1
 
 
 def test_synthetic_draws_reconcile_and_are_finite():

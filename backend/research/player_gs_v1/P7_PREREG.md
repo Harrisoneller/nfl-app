@@ -67,14 +67,22 @@ Clusters are `(season, week)`. The interval is the Webb wild cluster bootstrap. 
 - FAILURE if the 90% lower bound is positive.
 - INCONCLUSIVE otherwise.
 
-The minimum detectable effect is computed by `mde.py` from PR 57 commit `eeb6545f4301f76649aadf0d24410267f1906ef6`, files `per_player_game_d.csv` and `per_stat_row_d.csv`. The player-game column `d` matches the mean of the stat-row column `d` in the same player-game. The maximum absolute gap is 1.1102230246251565e-16. Source player-games: 39841. Source stat-rows: 138282. Source sd(d), divisor n − 1: 0.12494492276396313. Clusters: 158. Design effect: 1.3080459843535017. Eligible n: 33322.
+The spread is a proxy from PR 57 commit `eeb6545f4301f76649aadf0d24410267f1906ef6`, files `per_player_game_d.csv` and `per_stat_row_d.csv`. It is the spread of that study's refit-minus-incumbent contrast. It is not the spread of player-gs-v1. The player-game column `d` matches the mean of the stat-row column `d` in the same player-game. The maximum absolute gap is 1.1102230246251565e-16. Source player-games: 39841. Source stat-rows: 138282. Source sd(d), divisor n − 1: 0.12494492276396313. Clusters: 158. Design effect: 1.3080459843535017. Eligible n: 33322.
 
 ```text
-SE = 0.12494492276396313 * sqrt(1.3080459843535017 / 33322) = 0.0007828248236504368
-MDE = 1.6448536269514722 * SE = 0.0012876322504490677
+SE = 0.12494492276396313 * sqrt(1.3080459843535017 / 33322)
+   = 0.12494492276396313 * sqrt(1.3080459843535017) / sqrt(33322)
+   = 0.0007828248236504368
 ```
 
-The design effect is `(SE_source / (sd / sqrt(n_source)))^2`, with `SE_source` the cluster-robust standard error `sqrt(G/(G-1) * sum of squared within-cluster sums of (d - mean) / n_source^2)`. The MDE is the smallest absolute mean whose normal 90% interval excludes 0. It does not change SUCCESS, FAILURE, or INCONCLUSIVE.
+`1.6448536269514722 * SE = 0.0012876322504490677` is the half-width of a normal 90% interval. It is not an MDE. The 80% power MDE is `(z_{1-alpha/2} + 0.842) * SE`. The power quantile 0.842 is the locked constant. Alpha 0.10 is two-sided, so `z = 1.6448536269514722`. The Holm first test uses alpha/2 = 0.05, two-sided, so `z = 1.959963984540054`.
+
+```text
+MDE(alpha 0.10) = (1.6448536269514722 + 0.842) * 0.0007828248236504368 = 0.0019467707519627354
+MDE(alpha 0.05) = (1.959963984540054 + 0.842) * 0.0007828248236504368 = 0.002193446962072443
+```
+
+The design effect is `(SE_source / (sd / sqrt(n_source)))^2`, with `SE_source` the cluster-robust standard error `sqrt(G/(G-1) * sum of squared within-cluster sums of (d - mean) / n_source^2)`. Neither MDE changes SUCCESS, FAILURE, or INCONCLUSIVE.
 
 A drop rate above 0.02 sets the single verdict string to VOID. A VOID run does not issue SUCCESS, FAILURE, or INCONCLUSIVE.
 
@@ -101,14 +109,14 @@ The scored window is the 2019-2025 regular season, walk-forward by week. The cut
 
 The 2026 forward freeze is committed and hashed before kickoff, on the totals-freeze sidecar pattern in `freeze_week.py` and `TOTALS_PREREG.md`. Each week writes `inputs.json` with `freeze_timestamp_utc`, the projection file, and `manifest.sha256`. The commit time and `freeze_timestamp_utc` both have to be strictly before that week's first regular-season kickoff. The script aborts unless the current time is strictly before that kickoff, and it refuses any game whose own kickoff is already past. A missed week is `late_freeze`. It is not backfilled and it is not rerun.
 
-The included 2026 weeks are those whose first regular-season kickoff is strictly after the QA lock commit. On the pinned schedule, the weeks whose first kickoff is after 2026-11-29 17:38 UTC are 13, 14, 15, 16, 17, and 18. Week 12's first kickoff is 2026-11-26 01:00 UTC, so week 12 is already started. Any week whose first regular-season kickoff is at or before the lock commit is excluded, including a week from this list if the lock commit lands after that week's first kickoff.
+Weeks 13, 14, 15, 16, 17, and 18 are the forward-freeze weeks if the lock commit is strictly before week 13's first regular-season kickoff. On the pinned schedule that kickoff is `2026_13_KC_LA` at 2026-12-03 20:15 America/New_York, which is 2026-12-03T20:15:00-05:00. A week whose first regular-season kickoff is at or before the lock commit is excluded. Week 12's first kickoff is 2026-11-26 01:00 UTC, so week 12 is already out.
 
 ## 5. Gates
 
 - G1: primary SUCCESS, or INCONCLUSIVE with G2-G5 passing and Harrison's explicit OK.
 - G2: 80% coverage in [0.75, 0.85] and 50% coverage in [0.45, 0.55] for every position × volume stat with n ≥ 500, including QB attempts and passing yards.
 - G3: median MAE no worse than (a) by more than 2% on any position × stat.
-- G4: 100% of reconciliation asserts pass.
+- G4: 100% of reconciliation asserts pass on every scored game. A game dropped because an assert failed counts against G4. It is not removed from the denominator.
 - G5: banned-path market spy tests pass for odds, props, ADP, market_ratings, mkt_d, and the over_prob anchor.
 
 Volume stats for G2 are attempts, completions, passing yards, carries, rushing yards, targets, receptions, and receiving yards. Touchdowns, interceptions, and fantasy PPR are not volume stats. G3 applies to the eight stats comparator (a) produces. A position-stat cell with no (a) median is not in G3.
@@ -127,11 +135,41 @@ The eligible set is `backend/research/player_gs_v1/eligible/eligible_player_game
 
 The role gate, already applied in that P6 file and reapplied at score time on pre-cutoff shares, is at least 2 prior games and one of: quarterback attempt share ≥ 0.40, running-back carry share ≥ 0.08, or running-back, wide-receiver, or tight-end target share ≥ 0.04. Failing the gate is not a drop.
 
-### 2018 drops
+### Attempt floor
 
-The dev run dropped 2 of 256 games: `2018_04_NYJ_JAX` and `2018_12_NYG_PHI`. Both have a schedule row, play-by-play, a unique `replay_week` row, a pinned `2018_{week}_0.pkl` card, and a pre-kickoff skill roster with a quarterback and at least one pass catcher. Week CPU totals match a full 10,000-draw simulation for every game in those weeks, so the drop is after `simulate_script`.
+`enforce_attempt_floor` runs after the seeded binomials in `team_box` and before allocation. It draws no new random number. For each draw, if passing touchdowns plus interceptions is greater than 0 and attempts equal 0, add 1 attempt by taking the first available source in this order:
 
-`allocate_players` raises when `reconciliation_gap` exceeds 1e-6. Passing touchdowns and interceptions are drawn from dropbacks, then allocated by attempt share. A draw whose dropbacks are all sacks or scrambles has zero attempts. `largest_remainder` then leaves a positive touchdown or interception count unallocated, the gap exceeds 1e-6, and the game is dropped. The stored reconciliation maximum on the 254 games that passed is 4.547473508864641e-13, so those games did not hit the gap. The allocator is left unchanged. A change would alter draws if the 254 games were run again, and this draft does not resimulate them. The dev output hash is unchanged: `outputs/dev_2018_coverage.json` sha256 `36b6c7928304b580fe4696accdb55006e0d8c5b6d9aada876c1082d1615225e9`.
+1. Subtract 1 scramble.
+2. Else subtract 1 sack.
+3. Else subtract 1 designed run.
+4. Else subtract 1 kneel.
+5. Else add the attempt without subtracting a play.
+
+If passing touchdowns are greater than 0 and targets equal 0, add 1 target, then cap targets by attempts. Carries are designed runs plus kneels plus scrambles.
+
+The per-game generator stays `numpy.random.default_rng(sim_seed(game_id))`. The floor does not advance it.
+
+Run 2, below, executed an earlier form of this function: steps 1 and 2 only, and a raise when neither a scramble nor a sack was available. That form still dropped `2018_04_NYJ_JAX` and `2018_12_NYG_PHI`. Steps 3 through 5 were added after that single run. They were not simulated.
+
+### Counts
+
+`eligible/n_waterfall.csv` is the count table.
+
+P6 `outputs/p5/eligible_player_games.csv`, sha256 `9ba913512e13f41db49be7340520ff68d2683f5d6a6c98d3fdc76333c4f2d181`, has 44788 role-gated regular-season player-games. Seasons in that file are 2016, 2017, 2019, 2020, 2021, 2022, 2023, 2024, 2025, and 2026. 2018 is not in it. Positions in the whole file: QB 5333, RB 11684, WR 18599, TE 9172.
+
+| step | what | n | removed | left |
+| --- | --- | ---: | ---: | ---: |
+| 0 | P6 eligible file | 44788 | 0 | 44788 |
+| 1 | drop 2016 | 4358 | 4358 | 40430 |
+| 2 | drop 2017 | 4465 | 4465 | 35965 |
+| 3 | drop 2026 | 2643 | 2643 | 33322 |
+| 4 | P7 parquet, 2019-2025 | 33322 | 0 | 33322 |
+
+2016 is QB 512, RB 1156, WR 1820, TE 870. 2017 is QB 521, RB 1199, WR 1798, TE 947. 2026 is QB 326, RB 665, WR 1072, TE 580.
+
+PR 57 is a different set. Its eligible keys, sha256 `ccfbb2bee685f3f4e6f3bfb416ed9dd71b195716a63f2c2cc2eb66927c688d23`, have n = 70094. That file is a depth-chart roster for 2016, 2017, and 2019-2025. It is not the P6 file, and it does not use the P6 role gate up front. The role gate then keeps 52979. Scored player-games with a finite actual are 39841. The other 13138 are missing actuals. `results.json` on that study counted them as drops. QA ruled them unscored. 39841 is not 33322, and 44788 is not 70094.
+
+The P7 parquet is built only from the P6 csv above. That csv's own pins, from `P6_PREREG.md`, are the schedule `255e7c524e53d66ce8cf1cdfe0d5a2ec21d8241d2e4393e918b26012b8e8ba1b`, player stats `f04616ea1afbe7c0a5d5e2708386dacfbf999f62af15b45a4dc3e8e8e93abae4`, raw player stats `4f05a9c5c6df6cc91647365c569c04707ce8c54b547b2ffdb7fe60647e0751df`, 2025 weekly `2a461becaa9adb3c93a3074a3a31f1e960162a50163371a2d34e28393b5fff10`, 2026 weekly `3568803029fcb57997e6e75a4779113b15269dbbd48a021d4efa3da9fcdd60b2`, and the depth directory `abc6177dfc016689d59a6374dbe068f8347bde30634296cff46ae6e6a524835a`.
 
 ## 7. Pins and the frozen model
 
@@ -241,7 +279,11 @@ Market data is not an input, a prior, a weight, or a fit or calibration target. 
 
 ## 8. 2018 dev check
 
-256 regular-season games. 254 ran. 2 dropped, the games in section 6. Drop rate 0.0078125. Reconciliation max abs error on the games that ran: 4.547473508864641e-13. The bar was quarterback attempts and passing-yards 80% coverage ≥ 0.74. Attempts 0.8261648745519713. Passing yards 0.8691756272401434. `dev_check_passed` is true. Median bias is the median of (q50 − actual).
+Two runs. Same fit file, sha256 `97eeb94fb2b3a5b031e1cbee792c9a99aaf6b200d8d801bede5f397c883fd323`. Same per-game seed. Run 2 adds only the attempt floor. The bar is unchanged: quarterback attempts and passing-yards 80% coverage ≥ 0.74. Median bias is the median of (q50 − actual).
+
+Run 1 is `outputs/dev_2018_coverage.json`, sha256 `36b6c7928304b580fe4696accdb55006e0d8c5b6d9aada876c1082d1615225e9`. It is superseded. The note is `outputs/SUPERSEDED_dev_2018_coverage_run1.txt`. The file is not overwritten. 256 games, 254 ran, 2 dropped (`2018_04_NYJ_JAX`, `2018_12_NYG_PHI`), drop rate 0.0078125. Reconciliation max abs error on the games that ran: 4.547473508864641e-13. Attempts 80% coverage 0.8261648745519713. Passing yards 80% coverage 0.8691756272401434. `dev_check_passed` is true.
+
+Run 1 table:
 
 | stat | n | 50% | 80% | 90% | median bias |
 | --- | ---: | ---: | ---: | ---: | ---: |
@@ -255,6 +297,8 @@ Market data is not an input, a prior, a weight, or a fit or calibration target. 
 | receiving_yards | 3894 | 0.46147919876733434 | 0.7958397534668721 | 0.9072932717000514 | -8.136313909759 |
 
 Passing touchdowns, n 558: 0.7383512544802867 / 0.8781362007168458 / 0.9247311827956989, median bias -1.0. Interceptions, n 558: 0.7777777777777778 / 0.8888888888888888 / 0.9193548387096774, median bias 0.0. Rushing touchdowns, n 1157: 0.8867761452031115 / 0.9343128781331028 / 0.9611063094209161, median bias 0.0. Receiving touchdowns, n 3894: 0.8664612223934258 / 0.9288649203903441 / 0.9535182331792501, median bias 0.0.
+
+Run 2 is `outputs/dev_2018_coverage_run2.json`, sha256 `7ab85bbd78a16b2ba2a4a851857e32a3d06d9b89012e2ccc7aeafe6aa3285182`. It loaded the fit file and did not refit. 256 games, 254 ran, the same 2 games dropped, drop rate 0.0078125. Reconciliation max abs error 4.547473508864641e-13. Attempts 80% coverage 0.8261648745519713. Passing yards 80% coverage 0.8691756272401434. `dev_check_passed` is true. The coverage object is cell for cell the same as run 1, including every n, coverage, and median bias above. CPU-seconds per game mean 3.6788660257578165. Peak RSS 1915448 KB. The bar was met. There is no third run.
 
 ## 9. Cost
 

@@ -1,0 +1,3 @@
+dev_2018_coverage.json is run 1. It is superseded by dev_2018_coverage_run2.json.
+
+Run 1 had no attempt floor. Run 2 moved one scramble, else one sack, into an attempt, and raised when neither existed. The same two games dropped, and the coverage table matched run 1. Do not delete run 1. Do not overwrite it. The committed floor also covers a designed run, a kneel, or a forced attempt. That extension was not given another dev run.

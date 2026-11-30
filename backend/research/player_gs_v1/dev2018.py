@@ -153,7 +153,7 @@ def _empty_bucket() -> dict:
     return {"n": 0, "c50": 0, "c80": 0, "c90": 0, "bias": [], "abs_med": []}
 
 
-def run() -> dict:
+def run(*, coverage_name: str = "dev_2018_coverage.json", refit: bool = True) -> dict:
     assert_v5_replay()
     for season in (*FIT_SEASONS, 2018):
         assert_allow(DERIVED / "pbp_model" / f"{season}.parquet")
@@ -162,10 +162,14 @@ def run() -> dict:
     stats = load_stats(schedule)
     stats = stats[stats["season"].le(2018) & stats["season_type"].eq("REG")].copy()
     charts = load_charts()
-    params = fit_all(fit_window(stats), charts)
     OUT.mkdir(parents=True, exist_ok=True)
-    write_fit(params, OUT / "fit_2015_17.json")
-    print("fit written", flush=True)
+    if refit:
+        params = fit_all(fit_window(stats), charts)
+        write_fit(params, OUT / "fit_2015_17.json")
+        print("fit written", flush=True)
+    else:
+        params = json.loads((OUT / "fit_2015_17.json").read_text())
+        print("fit loaded", flush=True)
     plays = load_pbp((*FIT_SEASONS, 2018))
     plays = plays.merge(schedule[["game_id", "kickoff_et"]], on="game_id", how="left")
     scrim = _scrimmage(plays)
@@ -308,10 +312,11 @@ def run() -> dict:
             "n_sims": int(params["locked"]["n_sims"]),
         },
     }
-    (OUT / "dev_2018_coverage.json").write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
+    result["coverage_file"] = coverage_name
+    (OUT / coverage_name).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(json.dumps({key: result[key] for key in ("passed", "dropped", "qb_attempts_80", "qb_passing_yards_80", "dev_check_passed", "reconciliation_max_abs")}, indent=2))
     return result
 
 
 if __name__ == "__main__":
-    run()
+    raise SystemExit("name the coverage file; this module does not overwrite dev_2018_coverage.json")

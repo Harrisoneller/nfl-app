@@ -1,10 +1,14 @@
 {
+  "ci90_half_width": 0.0012876322504490677,
   "design_effect": 1.3080459843535017,
   "eligible_n": 33322,
-  "formula": "SE = sd(d) * sqrt(design_effect / n_eligible); MDE = 1.6448536269514722 * SE",
-  "mde": 0.0012876322504490677,
+  "formula": "SE = sd(d) * sqrt(design_effect / n_eligible); MDE_80 = (z_{1-alpha/2} + 0.842) * SE",
+  "mde_alpha_10": 0.0019467707519627354,
+  "mde_holm_alpha_05": 0.002193446962072443,
   "n_clusters": 158,
   "player_game_matches_row_mean_max_abs": 1.1102230246251565e-16,
+  "power_z_80": 0.842,
+  "proxy": "sd is PR57 refit-minus-incumbent player-game d, not player-gs-v1 d",
   "se": 0.0007828248236504368,
   "source_commit": "eeb6545f4301f76649aadf0d24410267f1906ef6",
   "source_mean_d": 0.035707277067941766,
@@ -12,5 +16,6 @@
   "source_sd_d": 0.12494492276396313,
   "source_se": 0.0007159208382380658,
   "source_stat_rows": 138282,
-  "z90": 1.6448536269514722
+  "z_alpha_10": 1.6448536269514722,
+  "z_holm_alpha_05": 1.959963984540054
 }
