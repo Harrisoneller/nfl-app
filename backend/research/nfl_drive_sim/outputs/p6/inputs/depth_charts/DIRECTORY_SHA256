@@ -1,0 +1,2 @@
+method: sha256 of SHA256SUMS bytes; SHA256SUMS is sorted GNU sha256sum lines of the parquet files and does not list itself or this file
+abc6177dfc016689d59a6374dbe068f8347bde30634296cff46ae6e6a524835a

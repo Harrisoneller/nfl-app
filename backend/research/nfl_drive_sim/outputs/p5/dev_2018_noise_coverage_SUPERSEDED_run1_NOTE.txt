@@ -1,0 +1,5 @@
+SUPERSEDED. Not used for any decision.
+REGENERATED. The original file bytes were not still on disk, in tmp, or in git.
+This file was produced with the pre-fix allocator, the same per-game seeds, and the same frozen scales.
+It shows 63 drops and reconciliation max abs 43.0.
+sha256 7123f76b7c23eb24819b715915ccb33c8a9ef00cd1fbfbfe8412622774512337  dev_2018_noise_coverage_SUPERSEDED_run1.json

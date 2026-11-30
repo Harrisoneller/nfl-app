@@ -1,0 +1,41 @@
+{
+  "by_position": {
+    "QB": 3974,
+    "RB": 8664,
+    "TE": 6775,
+    "WR": 13909
+  },
+  "by_season": {
+    "2019": 4420,
+    "2020": 4574,
+    "2021": 4846,
+    "2022": 4840,
+    "2023": 4875,
+    "2024": 4826,
+    "2025": 4941
+  },
+  "columns": [
+    "player_id",
+    "game_id",
+    "season",
+    "week",
+    "team",
+    "position",
+    "prior_games",
+    "att_ok",
+    "car_ok",
+    "tgt_ok"
+  ],
+  "n": 33322,
+  "seasons": [
+    2019,
+    2020,
+    2021,
+    2022,
+    2023,
+    2024,
+    2025
+  ],
+  "sha256": "b3ea792eca69bafcd6b9c038672e8fb159fff084b8d75e7cc77bed0d8a4e0197",
+  "source_sha256": "9ba913512e13f41db49be7340520ff68d2683f5d6a6c98d3fdc76333c4f2d181"
+}

@@ -1,0 +1,3 @@
+dev_2018_coverage.json is run 1. It is superseded by dev_2018_coverage_run2.json.
+
+Run 1 had no attempt floor. Run 2 moved one scramble, else one sack, into an attempt, and raised when neither existed. The same two games dropped, and the coverage table matched run 1. Do not delete run 1. Do not overwrite it. The committed floor is rule v2: scramble, sack, designed run, kneel, or a forced attempt, then one target when a passing touchdown has none, then one designed carry when a rushing touchdown has none. That rule was checked only on the two dropped games, in dev_2018_targeted_2games.json. That file is not a coverage rerun. Run 1, run 2, and dev_2018_targeted_2games.json are superseded (leaky). See SUPERSEDED_leaky.txt. The gate table is run 3.

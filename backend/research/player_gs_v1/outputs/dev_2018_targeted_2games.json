@@ -1,0 +1,214 @@
+{
+  "dev_gate_file": "dev_2018_coverage_run2.json",
+  "fallback_fires": {
+    "2018_04_NYJ_JAX": 1,
+    "2018_12_NYG_PHI": 1
+  },
+  "games": [
+    {
+      "draws": 10000,
+      "fallback_fires": 1,
+      "game_id": "2018_04_NYJ_JAX",
+      "reconciliation_max_abs": 2.2737367544323206e-13,
+      "reconciliation_pass": true
+    },
+    {
+      "draws": 10000,
+      "fallback_fires": 1,
+      "game_id": "2018_12_NYG_PHI",
+      "reconciliation_max_abs": 3.410605131648481e-13,
+      "reconciliation_pass": true
+    }
+  ],
+  "label": "targeted check, not a coverage rerun",
+  "non_gating_supplemental_256": {
+    "coverage": {
+      "attempts": {
+        "coverage_50": 0.5284697508896797,
+        "coverage_80": 0.8274021352313167,
+        "coverage_90": 0.9039145907473309,
+        "label": "NON-GATING",
+        "n": 562
+      },
+      "carries": {
+        "coverage_50": 0.5128644939965694,
+        "coverage_80": 0.7975986277873071,
+        "coverage_90": 0.9005145797598628,
+        "label": "NON-GATING",
+        "n": 1166
+      },
+      "completions": {
+        "coverage_50": 0.5604982206405694,
+        "coverage_80": 0.8434163701067615,
+        "coverage_90": 0.9234875444839857,
+        "label": "NON-GATING",
+        "n": 562
+      },
+      "interceptions": {
+        "coverage_50": 0.7793594306049823,
+        "coverage_80": 0.8896797153024911,
+        "coverage_90": 0.9199288256227758,
+        "label": "NON-GATING",
+        "n": 562
+      },
+      "passing_tds": {
+        "coverage_50": 0.7402135231316725,
+        "coverage_80": 0.8790035587188612,
+        "coverage_90": 0.9252669039145908,
+        "label": "NON-GATING",
+        "n": 562
+      },
+      "passing_yards": {
+        "coverage_50": 0.5249110320284698,
+        "coverage_80": 0.8683274021352313,
+        "coverage_90": 0.9395017793594306,
+        "label": "NON-GATING",
+        "n": 562
+      },
+      "receiving_tds": {
+        "coverage_50": 0.8668194550547492,
+        "coverage_80": 0.9294626941685765,
+        "coverage_90": 0.9539088362617775,
+        "label": "NON-GATING",
+        "n": 3927
+      },
+      "receiving_yards": {
+        "coverage_50": 0.4601476954418131,
+        "coverage_80": 0.795772854596384,
+        "coverage_90": 0.9070537305831423,
+        "label": "NON-GATING",
+        "n": 3927
+      },
+      "receptions": {
+        "coverage_50": 0.6170104405398523,
+        "coverage_80": 0.8530685001273236,
+        "coverage_90": 0.935064935064935,
+        "label": "NON-GATING",
+        "n": 3927
+      },
+      "rushing_tds": {
+        "coverage_50": 0.8867924528301887,
+        "coverage_80": 0.9339622641509434,
+        "coverage_90": 0.9614065180102916,
+        "label": "NON-GATING",
+        "n": 1166
+      },
+      "rushing_yards": {
+        "coverage_50": 0.4468267581475129,
+        "coverage_80": 0.7701543739279588,
+        "coverage_90": 0.8953687821612349,
+        "label": "NON-GATING",
+        "n": 1166
+      },
+      "targets": {
+        "coverage_50": 0.6200662083015024,
+        "coverage_80": 0.8538324420677362,
+        "coverage_90": 0.930226636108989,
+        "label": "NON-GATING",
+        "n": 3927
+      }
+    },
+    "label": "NON-GATING",
+    "note": "run2's 254 games plus the two targeted games. Not the dev gate."
+  },
+  "per_stat": {
+    "attempts": {
+      "coverage_50": 1.0,
+      "coverage_80": 1.0,
+      "coverage_90": 1.0,
+      "median_bias": -5.0,
+      "median_mae": 4.75,
+      "n": 4
+    },
+    "carries": {
+      "coverage_50": 0.6666666666666666,
+      "coverage_80": 0.7777777777777778,
+      "coverage_90": 0.7777777777777778,
+      "median_bias": -2.0,
+      "median_mae": 4.555555555555555,
+      "n": 9
+    },
+    "completions": {
+      "coverage_50": 0.5,
+      "coverage_80": 1.0,
+      "coverage_90": 1.0,
+      "median_bias": -4.0,
+      "median_mae": 4.75,
+      "n": 4
+    },
+    "interceptions": {
+      "coverage_50": 1.0,
+      "coverage_80": 1.0,
+      "coverage_90": 1.0,
+      "median_bias": -0.5,
+      "median_mae": 0.5,
+      "n": 4
+    },
+    "passing_tds": {
+      "coverage_50": 1.0,
+      "coverage_80": 1.0,
+      "coverage_90": 1.0,
+      "median_bias": 0.0,
+      "median_mae": 0.25,
+      "n": 4
+    },
+    "passing_yards": {
+      "coverage_50": 0.5,
+      "coverage_80": 0.75,
+      "coverage_90": 1.0,
+      "median_bias": -47.26466236851451,
+      "median_mae": 73.5815138586056,
+      "n": 4
+    },
+    "receiving_tds": {
+      "coverage_50": 0.9090909090909091,
+      "coverage_80": 1.0,
+      "coverage_90": 1.0,
+      "median_bias": 0.0,
+      "median_mae": 0.12121212121212122,
+      "n": 33
+    },
+    "receiving_yards": {
+      "coverage_50": 0.30303030303030304,
+      "coverage_80": 0.7878787878787878,
+      "coverage_90": 0.8787878787878788,
+      "median_bias": -10.777186316725317,
+      "median_mae": 22.426689980695244,
+      "n": 33
+    },
+    "receptions": {
+      "coverage_50": 0.5757575757575758,
+      "coverage_80": 0.8484848484848485,
+      "coverage_90": 0.9393939393939394,
+      "median_bias": -1.0,
+      "median_mae": 1.5151515151515151,
+      "n": 33
+    },
+    "rushing_tds": {
+      "coverage_50": 0.8888888888888888,
+      "coverage_80": 0.8888888888888888,
+      "coverage_90": 1.0,
+      "median_bias": 0.0,
+      "median_mae": 0.3333333333333333,
+      "n": 9
+    },
+    "rushing_yards": {
+      "coverage_50": 0.4444444444444444,
+      "coverage_80": 0.6666666666666666,
+      "coverage_90": 0.8888888888888888,
+      "median_bias": -12.672108484791156,
+      "median_mae": 24.571348092910085,
+      "n": 9
+    },
+    "targets": {
+      "coverage_50": 0.6363636363636364,
+      "coverage_80": 0.8484848484848485,
+      "coverage_90": 0.9090909090909091,
+      "median_bias": -1.0,
+      "median_mae": 2.0,
+      "n": 33
+    }
+  },
+  "reconciliation_all_draws_pass": true,
+  "reconciliation_max_abs": 3.410605131648481e-13
+}

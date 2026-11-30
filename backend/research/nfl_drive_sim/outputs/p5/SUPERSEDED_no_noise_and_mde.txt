@@ -1,0 +1,14 @@
+SUPERSEDED. Not used for any decision.
+
+The 2018 no-noise table was not regenerated. These files are that table, built before the lookup timestamp fix:
+
+- dev_2018_player.csv sha256 65507e5a4afb8051356eba95348820abae222f262a02f300e9138b0254893bc7
+- dev_2018_metrics.json sha256 d95e5375bae1be7184c73691b88a6c28a40b2a528eb8af9e217d6c40e9bbdfef
+- dev_2018_report.md sha256 31a162b45335b7e0081a3ae626caa97a9941bbfcb362b71c1f4db52551f6a2c4
+
+The pre-fix minimum-detectable-effect inputs taken from that run are also superseded and are not used for any decision:
+
+- the stat scales in that run (attempts 7.919426873056551, completions 5.333967488229941, passing_yards 66.09428612717566, carries 3.8045639106802724, rushing_yards 21.940320338089172, targets 1.9521408590205456, receptions 1.4665992517917101, receiving_yards 21.03790194146438)
+- player-game score sample standard deviation 0.9012058371602234
+- design effect 1.7147017571482344
+- 6293 player-games
