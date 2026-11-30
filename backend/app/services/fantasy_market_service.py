@@ -285,14 +285,13 @@ def apply_adp_anchor(
 def attach_market_context(
     rows: list[dict[str, Any]],
     adp_map: dict[str, dict[str, Any]],
-    *,
-    weeks_played: int,
 ) -> None:
     """Mutate ranked leaderboard rows in place with fantasy-market fields.
 
     Rows must already carry ``rank`` (model rank within the current view) and
-    ``name``. Adds a display-only ``market`` block. It does not attach a
-    blended rank, and the caller does not reorder by ADP.
+    ``name``. Adds a display-only ``market`` block. The block does not include
+    ``adp_weight``. It does not attach a blended rank, and the caller does not
+    reorder by ADP.
     """
     if not rows:
         return
@@ -310,5 +309,4 @@ def attach_market_context(
             "value_vs_adp": (
                 (adp_rank - model_rank) if (adp_rank and model_rank) else None
             ),
-            "adp_weight": round(adp_weight(weeks_played), 2),
         }

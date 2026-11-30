@@ -465,10 +465,12 @@ de-vigged price are compared only after that, as `edge = model − market`.
 ADP (free, keyless, per scoring format) + Sleeper 24h trending adds, matched
 by normalized name. Every leaderboard row carries a `market` block (`adp`,
 ranks, `trending_adds`, `value_vs_adp` = ADP rank − model rank). That block
-is display and does not reorder the board. `sort=consensus` is retired and
-falls back to `sort=fantasy` (the model composite). Sleeper trending adds
-are display-only. The old ADP weight (0.55 preseason, decay 0.045/week, floor
-0.15) remains in the registry and is not read by the board order.
+is display, does not include `adp_weight`, and does not reorder the board.
+`sort=consensus` is retired and falls back to `sort=fantasy` (the model
+composite). Sleeper trending adds are display-only. The old ADP weight
+(0.55 preseason, decay 0.045/week, floor 0.15) remains in the registry for
+the retired helpers and is not read by the board order or returned on the
+response.
 
 **Season-board calibration.** Two mechanisms still shape season fantasy
 totals. The ADP shrink (`apply_adp_anchor`) does not: board fantasy points

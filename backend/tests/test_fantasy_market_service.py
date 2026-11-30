@@ -47,17 +47,19 @@ class TestAttachMarketContext:
                 "times_drafted": 200, "trending_adds": 1500,
             },
         }
-        fm.attach_market_context(rows, adp_map, weeks_played=0)
+        fm.attach_market_context(rows, adp_map)
         jj = rows[0]
         assert jj["market"]["adp"] == 4.2
         # Model rank 1 vs market rank 4 → market drafts him later → value +3.
         assert jj["market"]["value_vs_adp"] == 3
-        # The rank blend is not attached. sort=consensus no longer reads it.
+        # The rank blend and the retired display weight are not on the row.
+        assert "adp_weight" not in jj["market"]
         assert "consensus_rank_score" not in jj
         assert "consensus_rank" not in jj
-        # Unmatched player: null ADP, still no blended rank.
+        # Unmatched player: null ADP, still no blended rank or weight.
         other = rows[1]
         assert other["market"]["adp"] is None
+        assert "adp_weight" not in other["market"]
         assert "consensus_rank_score" not in other
 
     def test_name_normalization_matches_suffixes(self):
@@ -66,5 +68,5 @@ class TestAttachMarketContext:
                                       "adp_pos_rank": 9, "position": "RB",
                                       "team": "SEA", "stdev": 3.0,
                                       "times_drafted": 90, "trending_adds": None}}
-        fm.attach_market_context(rows, adp_map, weeks_played=0)
+        fm.attach_market_context(rows, adp_map)
         assert rows[0]["market"]["adp"] == 20.0

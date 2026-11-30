@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import asyncio
 import inspect
+import json
+from pathlib import Path
 
 import pandas as pd
 import pytest
@@ -229,6 +231,25 @@ def market_world(monkeypatch):
     return season, market, calls
 
 
+# Projection numbers from this fixture on main (bb7e11a), before the display
+# field was removed. The live paths must still produce these values.
+_MAIN_NUMBERS = Path(__file__).parent / "fixtures" / "player_proj_main_numbers.json"
+
+
+def _has_key(obj, key: str) -> bool:
+    if isinstance(obj, dict):
+        if key in obj:
+            return True
+        return any(_has_key(v, key) for v in obj.values())
+    if isinstance(obj, list):
+        return any(_has_key(v, key) for v in obj)
+    return False
+
+
+def _json_roundtrip(obj):
+    return json.loads(json.dumps(obj, sort_keys=True))
+
+
 def _run_paths(db, season):
     weekly = asyncio.run(pps.weekly_projection_board(db, season=season, scoring="ppr"))
     nxt = asyncio.run(pps.player_game_predictions(db, "s1", season))
@@ -277,6 +298,55 @@ def test_live_paths_ignore_market_inputs(market_world):
     other = asyncio.run(pps.stat_over_probability(db, "s1", "passing_yards", _LINE + 40, season))
     assert other["mean"] == over_a["mean"]
     assert other["over_prob"] != over_a["over_prob"]
+
+
+def test_response_omits_adp_weight_and_matches_main_fixture(market_world):
+    """The response has no adp_weight key, and the numbers match main."""
+    season, _market, calls = market_world
+    db = _StubDB(_roster())
+    weekly, nxt, board, over = _run_paths(db, season)
+    label = "player-proj-v2+player-opp-v1+market-blind+team-ctx-v5(mkt)"
+    assert nxt["model_version"] == label
+    assert weekly["model_version"] == label
+    assert board["model_version"] == label
+    assert over["model_version"] == label
+
+    for payload in (weekly, nxt, board, over):
+        assert not _has_key(payload, "adp_weight")
+
+    for row in board["players"]:
+        market = row["market"]
+        assert "adp_weight" not in market
+        assert "adp" in market
+        assert "trending_adds" in market
+        assert "value_vs_adp" in market
+    assert weekly["players"]
+    for row in weekly["players"]:
+        assert set(row["market"]) == {"adp", "adp_pos_rank", "trending_adds"}
+
+    nums = _projection_numbers(weekly, nxt, board, over)
+    expected = json.loads(_MAIN_NUMBERS.read_text())
+    assert _json_roundtrip(nums) == expected
+
+    consensus = asyncio.run(
+        pps.projection_leaderboard(db, season=season, scoring="ppr", sort="consensus")
+    )
+    assert consensus["sort"] == "fantasy"
+    assert not _has_key(consensus, "adp_weight")
+    assert [p["name"] for p in consensus["players"]] == [p["name"] for p in expected["season"]]
+    for row, snap in zip(consensus["players"], expected["season"]):
+        assert _json_roundtrip({
+            "stats": row["stats"],
+            "fantasy_ppr": row["fantasy_ppr"],
+            "fantasy_half_ppr": row["fantasy_half_ppr"],
+            "fantasy_standard": row["fantasy_standard"],
+        }) == {
+            "stats": snap["stats"],
+            "fantasy_ppr": snap["fantasy_ppr"],
+            "fantasy_half_ppr": snap["fantasy_half_ppr"],
+            "fantasy_standard": snap["fantasy_standard"],
+        }
+    assert all(n == 0 for n in calls.values()), calls
 
 
 def test_registry_cannot_turn_anchors_back_on(market_world):
