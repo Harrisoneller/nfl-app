@@ -2,7 +2,7 @@
 
 Status: draft
 
-This document is a draft. QA locks it by replacing `LOCKED_PREREG_SHA256` in `run_p7.py`. That constant is `PLACEHOLDER_QA_LOCK`. The runner refuses to score while the preregistration sha256 differs from that constant. This draft does not score 2019-2025 and does not rescore 2018.
+This document is a draft. QA locks it by replacing `LOCKED_PREREG_SHA256` in `run_p7.py`. That constant is `PLACEHOLDER_QA_LOCK`. The runner refuses to score while the preregistration sha256 differs from that constant. This draft does not score 2019-2025. The 2018 gate table is run 2 and is not rescored.
 
 The flag `PLAYER_GS_V1_ENABLED` stays false. No live route imports this package.
 
@@ -82,6 +82,8 @@ MDE(alpha 0.10) = (1.6448536269514722 + 0.842) * 0.0007828248236504368 = 0.00194
 MDE(alpha 0.05) = (1.959963984540054 + 0.842) * 0.0007828248236504368 = 0.002193446962072443
 ```
 
+The planning MDE is the Holm figure, 0.002193446962072443. Both numbers are reported. Neither changes the call.
+
 The design effect is `(SE_source / (sd / sqrt(n_source)))^2`, with `SE_source` the cluster-robust standard error `sqrt(G/(G-1) * sum of squared within-cluster sums of (d - mean) / n_source^2)`. Neither MDE changes SUCCESS, FAILURE, or INCONCLUSIVE.
 
 A drop rate above 0.02 sets the single verdict string to VOID. A VOID run does not issue SUCCESS, FAILURE, or INCONCLUSIVE.
@@ -137,19 +139,23 @@ The role gate, already applied in that P6 file and reapplied at score time on pr
 
 ### Attempt floor
 
-`enforce_attempt_floor` runs after the seeded binomials in `team_box` and before allocation. It draws no new random number. For each draw, if passing touchdowns plus interceptions is greater than 0 and attempts equal 0, add 1 attempt by taking the first available source in this order:
+`enforce_attempt_floor` runs after the seeded binomials in `team_box` and before allocation. It draws no new random number. It changes a draw only when that draw would otherwise fail reconciliation: passing touchdowns plus interceptions greater than 0 with zero attempts, a passing touchdown with zero targets, or a rushing touchdown with zero carries. Every other draw is returned unchanged, including the same array objects, and `fallback_fires` is 0.
+
+On a draw that would raise, and only when attempts are zero and a passing touchdown or an interception is present, add one attempt from the first available source, in this order:
 
 1. Subtract 1 scramble.
 2. Else subtract 1 sack.
 3. Else subtract 1 designed run.
 4. Else subtract 1 kneel.
-5. Else add the attempt without subtracting a play.
+5. Else add one attempt without subtracting a play.
 
-If passing touchdowns are greater than 0 and targets equal 0, add 1 target, then cap targets by attempts. Carries are designed runs plus kneels plus scrambles.
+If that draw has a passing touchdown and zero targets, add 1 target and cap targets by attempts. If a rushing touchdown remains and carries are then zero, add one designed carry. Carries are then designed runs plus kneels plus scrambles.
 
-The per-game generator stays `numpy.random.default_rng(sim_seed(game_id))`. The floor does not advance it.
+The converted play's yards do not move with it. The new attempt is scored later with the player's shrunk yards per attempt, the same efficiency draw as the other attempts. No EPA is stored on the play, so EPA does not move either.
 
-Run 2, below, executed an earlier form of this function: steps 1 and 2 only, and a raise when neither a scramble nor a sack was available. That form still dropped `2018_04_NYJ_JAX` and `2018_12_NYG_PHI`. Steps 3 through 5 were added after that single run. They were not simulated.
+The per-game generator stays `numpy.random.default_rng(sim_seed(game_id))`. On a draw that does not fire, the floor consumes no random number, so the allocation stream is the same as a path that skips the floor. `test_fallback_fires_only_on_failing_draws_and_skips_rng` checks that. Byte-identity of the stored 254-game outputs is implied by that test. It was not re-verified by resimulating those games.
+
+Run 2 executed an earlier form, rule v1: steps 1 and 2 only, and a raise when neither a scramble nor a sack was available. That form still dropped the two games. The final order above, including the target and the designed-carry repair, is rule v2. The targeted check ran rule v2.
 
 ### Counts
 
@@ -279,7 +285,7 @@ Market data is not an input, a prior, a weight, or a fit or calibration target. 
 
 ## 8. 2018 dev check
 
-Two runs. Same fit file, sha256 `97eeb94fb2b3a5b031e1cbee792c9a99aaf6b200d8d801bede5f397c883fd323`. Same per-game seed. Run 2 adds only the attempt floor. The bar is unchanged: quarterback attempts and passing-yards 80% coverage ≥ 0.74. Median bias is the median of (q50 − actual).
+Three recorded steps. Same fit file, sha256 `97eeb94fb2b3a5b031e1cbee792c9a99aaf6b200d8d801bede5f397c883fd323`. Same per-game seed, `numpy.random.default_rng(sim_seed(game_id))`. The dev gate table is run 2 and is not replaced. The bar is unchanged: quarterback attempts and passing-yards 80% coverage ≥ 0.74. Median bias is the median of (q50 − actual).
 
 Run 1 is `outputs/dev_2018_coverage.json`, sha256 `36b6c7928304b580fe4696accdb55006e0d8c5b6d9aada876c1082d1615225e9`. It is superseded. The note is `outputs/SUPERSEDED_dev_2018_coverage_run1.txt`. The file is not overwritten. 256 games, 254 ran, 2 dropped (`2018_04_NYJ_JAX`, `2018_12_NYG_PHI`), drop rate 0.0078125. Reconciliation max abs error on the games that ran: 4.547473508864641e-13. Attempts 80% coverage 0.8261648745519713. Passing yards 80% coverage 0.8691756272401434. `dev_check_passed` is true.
 
@@ -298,7 +304,15 @@ Run 1 table:
 
 Passing touchdowns, n 558: 0.7383512544802867 / 0.8781362007168458 / 0.9247311827956989, median bias -1.0. Interceptions, n 558: 0.7777777777777778 / 0.8888888888888888 / 0.9193548387096774, median bias 0.0. Rushing touchdowns, n 1157: 0.8867761452031115 / 0.9343128781331028 / 0.9611063094209161, median bias 0.0. Receiving touchdowns, n 3894: 0.8664612223934258 / 0.9288649203903441 / 0.9535182331792501, median bias 0.0.
 
-Run 2 is `outputs/dev_2018_coverage_run2.json`, sha256 `7ab85bbd78a16b2ba2a4a851857e32a3d06d9b89012e2ccc7aeafe6aa3285182`. It loaded the fit file and did not refit. 256 games, 254 ran, the same 2 games dropped, drop rate 0.0078125. Reconciliation max abs error 4.547473508864641e-13. Attempts 80% coverage 0.8261648745519713. Passing yards 80% coverage 0.8691756272401434. `dev_check_passed` is true. The coverage object is cell for cell the same as run 1, including every n, coverage, and median bias above. CPU-seconds per game mean 3.6788660257578165. Peak RSS 1915448 KB. The bar was met. There is no third run.
+Run 2 is `outputs/dev_2018_coverage_run2.json`, sha256 `7ab85bbd78a16b2ba2a4a851857e32a3d06d9b89012e2ccc7aeafe6aa3285182`. It loaded the fit file and did not refit. Rule v1. 256 games, 254 ran, the same 2 games dropped, drop rate 0.0078125. Reconciliation max abs error 4.547473508864641e-13. Attempts 80% coverage 0.8261648745519713. Passing yards 80% coverage 0.8691756272401434. `dev_check_passed` is true. The coverage object is cell for cell the same as run 1, including every n, coverage, and median bias above. CPU-seconds per game mean 3.6788660257578165. Peak RSS 1915448 KB. The bar was met. Because that coverage object equals run 1, there is no coverage move above 0.01, and no such flag is set.
+
+The targeted check is not a coverage rerun and does not change the gate table. It resimulated only `2018_04_NYJ_JAX` and `2018_12_NYG_PHI` under rule v2, with each game's original `sim_seed`, and did not resimulate the other 254 games. Output: `outputs/dev_2018_targeted_2games.json`, sha256 `df221b2b717c7589816d0752006fd3296638bca808fd877d2f445412d4f240ad`. Fallback fires: `2018_04_NYJ_JAX` 1, `2018_12_NYG_PHI` 1. Reconciliation passed on every draw of both games. The maximum absolute reconciliation error is 3.410605131648481e-13. Per-stat summaries in that file are for those two games only. A supplemental 256-game line in the same file is labeled NON-GATING. It adds the two games' hit counts to run 2's 254 games, reconstructing run 2's hits as round(rate × n). It is not the gate.
+
+Recorded hashes:
+
+- Run 1, no floor, 2 drops: `outputs/dev_2018_coverage.json`, sha256 `36b6c7928304b580fe4696accdb55006e0d8c5b6d9aada876c1082d1615225e9`.
+- Run 2, rule v1, 2 drops, coverage identical to run 1: `outputs/dev_2018_coverage_run2.json`, sha256 `7ab85bbd78a16b2ba2a4a851857e32a3d06d9b89012e2ccc7aeafe6aa3285182`.
+- Targeted check, rule v2, both games reconcile, not a coverage rerun: `outputs/dev_2018_targeted_2games.json`, sha256 `df221b2b717c7589816d0752006fd3296638bca808fd877d2f445412d4f240ad`.
 
 ## 9. Cost
 

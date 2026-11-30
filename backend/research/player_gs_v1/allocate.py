@@ -252,8 +252,34 @@ def allocate_players(
     packed["_team"] = team
     gap = reconciliation_gap(packed)
     if gap > TOLERANCE:
-        raise RuntimeError(f"reconciliation failed: {gap}")
+        raise RuntimeError(f"reconciliation failed: {gap}; {_gap_detail(packed)}")
     return packed
+
+
+def _gap_detail(packed: dict[str, dict[str, np.ndarray]]) -> str:
+    team = packed["_team"]
+    ids = [pid for pid in packed if pid != "_team"]
+    parts = []
+    for stat, source in (
+        ("attempts", "attempts_from_box"),
+        ("carries", "carries_from_box"),
+        ("targets", "targets_from_box"),
+        ("passing_tds", "pass_td_from_box"),
+        ("rushing_tds", "rush_td_from_box"),
+        ("interceptions", "interceptions_from_box"),
+    ):
+        total = sum(packed[pid][stat] for pid in ids)
+        delta = np.abs(total - team[source])
+        if float(np.max(delta)) > TOLERANCE:
+            index = int(np.argmax(delta))
+            parts.append(f"{stat}[{index}]={float(total[index])} box={float(team[source][index])}")
+    rec = sum(packed[pid]["receiving_tds"] for pid in ids)
+    pas = sum(packed[pid]["passing_tds"] for pid in ids)
+    delta = np.abs(rec.astype(float) - pas.astype(float))
+    if float(np.max(delta)) > TOLERANCE:
+        index = int(np.argmax(delta))
+        parts.append(f"rec_td[{index}]={int(rec[index])} pass_td={int(pas[index])}")
+    return " ".join(parts)
 
 
 def reconciliation_gap(packed: dict[str, dict[str, np.ndarray]]) -> float:

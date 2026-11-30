@@ -221,24 +221,49 @@ def simulate_script(
     }
 
 
-def enforce_attempt_floor(box: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
-    """Attempts are at least 1 when a draw has a passing touchdown or an interception.
+def _would_raise(box: dict[str, np.ndarray]) -> np.ndarray:
+    """Draws whose touchdown or interception counts cannot be allocated.
 
-    The rule is a pure function of that draw. It does not draw another random
-    number, so it does not move the generator. The moved play is a scramble,
-    else a sack, else a designed run, else a kneel. If none of those exist,
-    one attempt is added. If the draw has a passing touchdown and no targets,
-    one target is added on that attempt.
+    A passing touchdown or an interception with zero attempts cannot be
+    placed. A passing touchdown with zero targets cannot be matched by a
+    receiving touchdown. Any other draw is left alone.
     """
+    attempts = np.asarray(box["attempts"], dtype=int)
+    targets = np.asarray(box["targets"], dtype=int)
+    pass_td = np.asarray(box["pass_td"], dtype=int)
+    interceptions = np.asarray(box["interceptions"], dtype=int)
+    carries = np.asarray(box["carries"], dtype=int)
+    rush_td = np.asarray(box["rush_td"], dtype=int)
+    no_attempt = ((pass_td + interceptions) > 0) & (attempts == 0)
+    no_target = (pass_td > 0) & (targets == 0)
+    no_carry = (rush_td > 0) & (carries == 0)
+    return no_attempt | no_target | no_carry
+
+
+def enforce_attempt_floor(box: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
+    """Repair only draws that would fail reconciliation. No random numbers.
+
+    When attempts are zero and a passing touchdown or interception is
+    present, add one attempt from a scramble, else a sack, else a designed
+    run, else a kneel, else a new attempt. A passing touchdown with zero
+    targets gets one target. A rushing touchdown with zero carries gets one
+    designed carry. Any other draw is not copied and is not changed.
+    ``fallback_fires`` is the number of draws that were changed.
+    """
+    fired = _would_raise(box)
+    n_fired = int(np.sum(fired))
+    if n_fired == 0:
+        out = dict(box)
+        out["fallback_fires"] = 0
+        return out
     attempts = np.asarray(box["attempts"], dtype=int).copy()
     sacks = np.asarray(box["sacks"], dtype=int).copy()
     scrambles = np.asarray(box["scrambles"], dtype=int).copy()
     targets = np.asarray(box["targets"], dtype=int).copy()
-    pass_td = np.asarray(box["pass_td"], dtype=int)
-    interceptions = np.asarray(box["interceptions"], dtype=int)
     designed = np.asarray(box["designed"], dtype=int).copy()
     kneels = np.asarray(box["kneels"], dtype=int).copy()
-    short = ((pass_td + interceptions) > 0) & (attempts == 0)
+    pass_td = np.asarray(box["pass_td"], dtype=int)
+    short = fired & (attempts == 0)
     from_scramble = short & (scrambles > 0)
     from_sack = short & ~from_scramble & (sacks > 0)
     from_designed = short & ~from_scramble & ~from_sack & (designed > 0)
@@ -249,9 +274,13 @@ def enforce_attempt_floor(box: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     designed = designed - from_designed.astype(int)
     kneels = kneels - from_kneel.astype(int)
     attempts = attempts + (from_scramble | from_sack | from_designed | from_kneel | forced).astype(int)
-    need_target = (pass_td > 0) & (targets == 0) & (attempts > 0)
+    need_target = fired & (pass_td > 0) & (targets == 0)
     targets = targets + need_target.astype(int)
-    targets = np.minimum(targets, attempts)
+    targets = np.minimum(targets, np.maximum(attempts, 0))
+    rush_td = np.asarray(box["rush_td"], dtype=int)
+    carries_now = designed + kneels + scrambles
+    need_carry = fired & (rush_td > 0) & (carries_now == 0)
+    designed = designed + need_carry.astype(int)
     out = dict(box)
     out["attempts"] = attempts
     out["sacks"] = sacks
@@ -260,6 +289,7 @@ def enforce_attempt_floor(box: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     out["kneels"] = kneels
     out["targets"] = targets
     out["carries"] = designed + kneels + scrambles
+    out["fallback_fires"] = n_fired
     return out
 
 

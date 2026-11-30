@@ -223,6 +223,43 @@ def _all_scramble_box() -> dict[str, np.ndarray]:
     }
 
 
+def _sound_box() -> dict[str, np.ndarray]:
+    return {
+        "plays": np.array([60]),
+        "dropbacks": np.array([35]),
+        "attempts": np.array([30]),
+        "sacks": np.array([2]),
+        "scrambles": np.array([3]),
+        "kneels": np.array([1]),
+        "designed": np.array([24]),
+        "carries": np.array([28]),
+        "targets": np.array([28]),
+        "off_td": np.array([2]),
+        "pass_td": np.array([1]),
+        "rush_td": np.array([1]),
+        "interceptions": np.array([1]),
+        "trail_frac": np.array([0.2]),
+    }
+
+
+def test_fallback_fires_only_on_failing_draws_and_skips_rng():
+    bad = _all_scramble_box()
+    repaired = enforce_attempt_floor(bad)
+    assert repaired["fallback_fires"] == 1
+    assert repaired["attempts"] is not bad["attempts"]
+    sound = _sound_box()
+    kept = enforce_attempt_floor(sound)
+    assert kept["fallback_fires"] == 0
+    assert kept["attempts"] is sound["attempts"]
+    assert kept["targets"] is sound["targets"]
+    left = np.random.default_rng(5)
+    right = np.random.default_rng(5)
+    allocate_players(enforce_attempt_floor(_sound_box()), _roster(), _params(), left)
+    allocate_players(_sound_box(), _roster(), _params(), right)
+    assert left.bit_generator.state == right.bit_generator.state
+    assert left.random() == right.random()
+
+
 def test_all_scramble_draw_gets_one_attempt_and_reconciles():
     raw = _all_scramble_box()
     fixed = enforce_attempt_floor(raw)
@@ -249,9 +286,13 @@ def test_all_scramble_draw_gets_one_attempt_and_reconciles():
     empty["dropbacks"] = np.array([0])
     empty["carries"] = np.array([0])
     empty["plays"] = np.array([0])
+    empty["rush_td"] = np.array([1])
     empty_fixed = enforce_attempt_floor(empty)
     assert int(empty_fixed["attempts"][0]) == 1
     assert int(empty_fixed["targets"][0]) == 1
+    assert int(empty_fixed["carries"][0]) >= 1
+    packed_empty = allocate_players(empty_fixed, _roster(), _params(), np.random.default_rng(3))
+    assert reconciliation_gap(packed_empty) <= 1e-6
     packed = allocate_players(fixed, _roster(), _params(), np.random.default_rng(11))
     assert reconciliation_gap(packed) <= 1e-6
     assert int(packed["_team"]["attempts_from_box"][0]) >= 1

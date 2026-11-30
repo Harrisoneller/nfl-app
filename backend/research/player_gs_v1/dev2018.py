@@ -19,7 +19,7 @@ from research.nfl_drive_sim.run_p5 import _card_for, _featured
 from research.nfl_drive_sim.teams import canon
 from research.nfl_drive_sim.v5_replay import sim_seed
 
-from .allocate import summarize
+from .allocate import allocate_players, reconciliation_gap, summarize
 from .data import History, fit_window, load_charts, load_schedule, load_stats, team_prior, week_cutoffs
 from .fit import (
     ATT_FLOOR,
@@ -316,6 +316,167 @@ def run(*, coverage_name: str = "dev_2018_coverage.json", refit: bool = True) ->
     (OUT / coverage_name).write_text(json.dumps(result, indent=2, sort_keys=True) + "\n")
     print(json.dumps({key: result[key] for key in ("passed", "dropped", "qb_attempts_80", "qb_passing_yards_80", "dev_check_passed", "reconciliation_max_abs")}, indent=2))
     return result
+
+
+TARGETED_GAMES = ("2018_04_NYJ_JAX", "2018_12_NYG_PHI")
+
+
+def _coverage_from_buckets(buckets: dict) -> dict:
+    report = {}
+    for stat, bucket in buckets.items():
+        n = int(bucket["n"])
+        bias = np.asarray(bucket["bias"], dtype=float)
+        report[stat] = {
+            "n": n,
+            "coverage_50": None if n == 0 else bucket["c50"] / n,
+            "coverage_80": None if n == 0 else bucket["c80"] / n,
+            "coverage_90": None if n == 0 else bucket["c90"] / n,
+            "median_bias": None if n == 0 else float(np.median(bias)),
+            "median_mae": None if n == 0 else float(np.mean(bucket["abs_med"])),
+        }
+    return report
+
+
+def _supplement_run2(added: dict) -> dict:
+    """NON-GATING. Run 2's 254 games plus the two targeted games. Not the gate."""
+    stored = json.loads((OUT / "dev_2018_coverage_run2.json").read_text())
+    combined = {}
+    for stat, prior in stored["coverage"].items():
+        extra = added.get(stat, {"n": 0, "c50": 0, "c80": 0, "c90": 0})
+        n0 = int(prior["n"])
+        n1 = int(extra["n"])
+        n = n0 + n1
+        def _hits(rate, n_rows):
+            if n_rows == 0 or rate is None:
+                return 0
+            return int(round(float(rate) * n_rows))
+        c50 = _hits(prior["coverage_50"], n0) + int(extra["c50"])
+        c80 = _hits(prior["coverage_80"], n0) + int(extra["c80"])
+        c90 = _hits(prior["coverage_90"], n0) + int(extra["c90"])
+        combined[stat] = {
+            "n": n,
+            "coverage_50": None if n == 0 else c50 / n,
+            "coverage_80": None if n == 0 else c80 / n,
+            "coverage_90": None if n == 0 else c90 / n,
+            "label": "NON-GATING",
+        }
+    return {
+        "label": "NON-GATING",
+        "note": "run2's 254 games plus the two targeted games. Not the dev gate.",
+        "coverage": combined,
+    }
+
+
+def run_targeted(game_ids: tuple[str, ...] = TARGETED_GAMES) -> dict:
+    """Resimulate only the named 2018 games. Does not rewrite the gate file."""
+    assert_v5_replay()
+    for season in (*FIT_SEASONS, 2018):
+        assert_allow(DERIVED / "pbp_model" / f"{season}.parquet")
+    schedule = load_schedule()
+    cuts = week_cutoffs(schedule)
+    stats = load_stats(schedule)
+    stats = stats[stats["season"].le(2018) & stats["season_type"].eq("REG")].copy()
+    charts = load_charts()
+    params = json.loads((OUT / "fit_2015_17.json").read_text())
+    plays = load_pbp((*FIT_SEASONS, 2018))
+    plays = plays.merge(schedule[["game_id", "kickoff_et"]], on="game_id", how="left")
+    scrim = _scrimmage(plays)
+    proe = _proe_series(scrim, params["pass_logit"])
+    defense = _defense_table(scrim)
+    history = History(stats, None, params)
+    roster_index = _index_roster(charts)
+    featured, _identified = _featured(schedule, charts[charts["week"].notna()].copy(), {2015, 2016, 2017, 2018})
+    cards: dict = {}
+    actual = {}
+    for rec in stats[stats["season"].eq(2018)].itertuples(index=False):
+        actual[(str(rec.game_id), str(rec.player_id))] = rec
+    wanted = {str(gid) for gid in game_ids}
+    dev = schedule[schedule["game_id"].astype(str).isin(wanted)].copy()
+    dev = dev.sort_values(["week", "game_id"])
+    if set(dev["game_id"].astype(str)) != wanted:
+        raise RuntimeError("targeted games are missing from the pinned schedule")
+    buckets = {stat: _empty_bucket() for stat in SCORED}
+    games_out = []
+    recon_max = 0.0
+    priors_cache: dict[int, pd.DataFrame | None] = {}
+    for game in dev.itertuples(index=False):
+        week = int(game.week)
+        cutoff = cuts[(2018, week)]
+        gid = str(game.game_id)
+        assert_allow(DERIVED / "cards" / f"2018_{week}_0.pkl")
+        card = _card_for(featured, pd.Series(game._asdict()), cards)
+        if week not in priors_cache:
+            priors_cache[week] = team_prior(schedule, 2018, week, cutoff)
+        prior = priors_cache[week]
+        prior_row = None if prior is None else prior[prior["game_id"].astype(str).eq(gid)]
+        if card is None or prior_row is None or len(prior_row) != 1:
+            raise RuntimeError(f"{gid} is missing a card or a team prior")
+        rng = np.random.default_rng(sim_seed(gid))
+        script = simulate_script(
+            card, int(params["locked"]["n_sims"]), rng, params["pass_logit"], params["down_table"],
+            _proe_at(proe, game.home_team, cutoff), _proe_at(proe, game.away_team, cutoff),
+            float(params["proe_logit_sd"]),
+        )
+        fires = 0
+        game_gap = 0.0
+        for team, opp, plays_n, passes, late, td, trail in (
+            (game.home_team, game.away_team, script["home_plays"], script["home_pass"], script["home_late_runs"], script["home_td"], script["home_trail_db"]),
+            (game.away_team, game.home_team, script["away_plays"], script["away_pass"], script["away_late_runs"], script["away_td"], script["away_trail_db"]),
+        ):
+            roster = _roster(roster_index, history, 2018, week, team, "REG", cutoff)
+            if len(roster) == 0 or not roster["position"].eq("QB").any() or not roster["position"].isin(["RB", "WR", "TE"]).any():
+                raise RuntimeError(f"{gid} {team} has no skill roster")
+            local = dict(params)
+            local["funnel_pass_z"] = _funnel_at(defense, opp, cutoff, float(params["funnel_pass_center"]))
+            box = team_box(
+                {"plays": plays_n, "pass": passes, "late_runs": late, "td": td, "trail_db": trail},
+                local, rng,
+            )
+            fires += int(box.get("fallback_fires", 0))
+            packed = allocate_players(box, roster, local, rng)
+            gap = reconciliation_gap(packed)
+            if gap > 1e-6:
+                raise RuntimeError(f"{gid} {team} reconciliation {gap}")
+            game_gap = max(game_gap, gap)
+            for row in roster.itertuples(index=False):
+                seen = actual.get((gid, str(row.player_id)))
+                info = row._asdict()
+                summary = summarize(packed[str(row.player_id)])
+                for stat in SCORED:
+                    if not _gated(info, stat):
+                        continue
+                    if seen is None or not np.isfinite(float(getattr(seen, stat, np.nan))):
+                        continue
+                    value = float(getattr(seen, stat))
+                    bucket = buckets[stat]
+                    bucket["n"] += 1
+                    bucket["c50"] += int(summary[f"{stat}_q25"] <= value <= summary[f"{stat}_q75"])
+                    bucket["c80"] += int(summary[f"{stat}_q10"] <= value <= summary[f"{stat}_q90"])
+                    bucket["c90"] += int(summary[f"{stat}_q05"] <= value <= summary[f"{stat}_q95"])
+                    bucket["bias"].append(summary[f"{stat}_q50"] - value)
+                    bucket["abs_med"].append(abs(summary[f"{stat}_q50"] - value))
+        recon_max = max(recon_max, game_gap)
+        games_out.append({
+            "game_id": gid,
+            "fallback_fires": fires,
+            "reconciliation_max_abs": game_gap,
+            "draws": int(params["locked"]["n_sims"]),
+            "reconciliation_pass": True,
+        })
+        print(f"targeted {gid} fires {fires} recon {game_gap}", flush=True)
+    payload = {
+        "label": "targeted check, not a coverage rerun",
+        "games": games_out,
+        "fallback_fires": {row["game_id"]: row["fallback_fires"] for row in games_out},
+        "reconciliation_max_abs": recon_max,
+        "reconciliation_all_draws_pass": True,
+        "per_stat": _coverage_from_buckets(buckets),
+        "non_gating_supplemental_256": _supplement_run2(buckets),
+        "dev_gate_file": "dev_2018_coverage_run2.json",
+    }
+    dest = OUT / "dev_2018_targeted_2games.json"
+    dest.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
+    return payload
 
 
 if __name__ == "__main__":
