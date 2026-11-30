@@ -1,0 +1,131 @@
+{
+  "call_a": "VOID",
+  "call_b": "VOID",
+  "compute": {
+    "cpu_seconds": 7348.75299656,
+    "wall_seconds": 2231.363229912
+  },
+  "drop_rate": 0.18924434307664606,
+  "g4_drop_reasons": {
+    "allocation": 0,
+    "missing_card": 0,
+    "missing_prior": 0,
+    "no_roster": 4980,
+    "non_finite_quantile": 0,
+    "player_missing": 1326,
+    "reconciliation": 0,
+    "reconciliation_games": 0,
+    "simulation": 0
+  },
+  "n_dropped": 6306,
+  "n_eligible": 33322,
+  "n_scored_a": 26990,
+  "n_scored_b": 26996,
+  "reported": {
+    "attempts": {
+      "coverage_50": 0.563499245852187,
+      "coverage_80": 0.8527903469079939,
+      "coverage_90": 0.9221719457013575,
+      "median_bias": -3.0,
+      "median_mae": 9.208748114630467,
+      "n": 3315
+    },
+    "carries": {
+      "coverage_50": 0.5412350597609562,
+      "coverage_80": 0.8176294820717132,
+      "coverage_90": 0.9124501992031873,
+      "median_bias": -1.0,
+      "median_mae": 3.963296812749004,
+      "n": 10040
+    },
+    "completions": {
+      "coverage_50": 0.5840120663650076,
+      "coverage_80": 0.8618401206636501,
+      "coverage_90": 0.9279034690799397,
+      "median_bias": -3.0,
+      "median_mae": 6.469381598793364,
+      "n": 3315
+    },
+    "fantasy_ppr": {
+      "coverage_50": 0.4614387316639502,
+      "coverage_80": 0.76792858201215,
+      "coverage_90": 0.876055711957327,
+      "median_bias": -1.5995126122624255,
+      "median_mae": 5.2089957928439174,
+      "n": 26996
+    },
+    "interceptions": {
+      "coverage_50": 0.8027149321266969,
+      "coverage_80": 0.9058823529411765,
+      "coverage_90": 0.9417797888386124,
+      "median_bias": 0.0,
+      "median_mae": 0.6701357466063348,
+      "n": 3315
+    },
+    "passing_tds": {
+      "coverage_50": 0.7481146304675717,
+      "coverage_80": 0.8892911010558069,
+      "coverage_90": 0.9363499245852187,
+      "median_bias": 0.0,
+      "median_mae": 0.8826546003016591,
+      "n": 3315
+    },
+    "passing_yards": {
+      "coverage_50": 0.5638009049773756,
+      "coverage_80": 0.8745098039215686,
+      "coverage_90": 0.9423831070889894,
+      "median_bias": -27.803427233752814,
+      "median_mae": 74.70362012143491,
+      "n": 3315
+    },
+    "receiving_tds": {
+      "coverage_50": 0.8905596583325919,
+      "coverage_80": 0.9372719992881929,
+      "coverage_90": 0.9605836818222262,
+      "median_bias": 0.0,
+      "median_mae": 0.2016193611531275,
+      "n": 22478
+    },
+    "receiving_yards": {
+      "coverage_50": 0.4544443455823472,
+      "coverage_80": 0.7810748287214165,
+      "coverage_90": 0.8958982115846605,
+      "median_bias": -6.693148090500434,
+      "median_mae": 20.711428059611436,
+      "n": 22478
+    },
+    "receptions": {
+      "coverage_50": 0.6056588664471928,
+      "coverage_80": 0.8448705400836374,
+      "coverage_90": 0.9268173325028917,
+      "median_bias": -1.0,
+      "median_mae": 1.5934691698549692,
+      "n": 22478
+    },
+    "rushing_tds": {
+      "coverage_50": 0.8830677290836654,
+      "coverage_80": 0.9393426294820717,
+      "coverage_90": 0.9683266932270916,
+      "median_bias": 0.0,
+      "median_mae": 0.25647410358565736,
+      "n": 10040
+    },
+    "rushing_yards": {
+      "coverage_50": 0.44492031872509963,
+      "coverage_80": 0.7618525896414342,
+      "coverage_90": 0.8793824701195219,
+      "median_bias": -3.474397420091062,
+      "median_mae": 20.590997618324828,
+      "n": 10040
+    },
+    "targets": {
+      "coverage_50": 0.6156686537948216,
+      "coverage_80": 0.8504315330545422,
+      "coverage_90": 0.9279295310970727,
+      "median_bias": -1.0,
+      "median_mae": 2.0500934246819114,
+      "n": 22478
+    }
+  },
+  "verdict": "VOID"
+}
