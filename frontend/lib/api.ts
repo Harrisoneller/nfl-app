@@ -730,7 +730,6 @@ export type LeaderboardPlayer = {
     // ADP rank − model rank. Positive = drafters take this player LATER than
     // our model ranks him (model sees value); negative = market is higher.
     value_vs_adp: number | null;
-    adp_weight: number;
   };
 };
 
@@ -824,7 +823,6 @@ export type WeeklyBoardPlayer = {
     adp: number | null;
     adp_pos_rank: number | null;
     trending_adds: number | null;
-    adp_weight: number;
   };
 };
 

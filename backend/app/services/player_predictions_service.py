@@ -1235,11 +1235,6 @@ async def projection_leaderboard(
     # sort=consensus is retired and falls through to the fantasy sort below.
     from . import fantasy_market_service  # late import: no cycle back into us
 
-    weeks_played = 0
-    if rows:
-        weeks_played = max(
-            0, 17 - max(int(r.get("games_remaining") or 17) for r in rows)
-        )
     adp_map = await fantasy_market_service.adp_board(db, scoring, season)
 
     # Season-scoped admin overrides (week IS NULL): direct season fantasy-point
@@ -1294,9 +1289,7 @@ async def projection_leaderboard(
     # Fantasy-market context (ADP + Sleeper trending) is display, attached
     # after the points and the order are final. Best-effort — dead sources
     # leave market fields null.
-    fantasy_market_service.attach_market_context(
-        out_rows, adp_map, weeks_played=weeks_played,
-    )
+    fantasy_market_service.attach_market_context(out_rows, adp_map)
 
     return {
         "season": season,
@@ -1897,14 +1890,12 @@ async def weekly_projection_board(
 
     adp_map = await fantasy_market_service.adp_board(db, scoring, season)
     if adp_map:
-        weeks_played = max(0, int(slate_week or 1) - 1)
         for r in out_rows:
             m = adp_map.get(fantasy_market_service._norm(r.get("name")))  # noqa: SLF001
             r["market"] = {
                 "adp": (m or {}).get("adp"),
                 "adp_pos_rank": (m or {}).get("adp_pos_rank"),
                 "trending_adds": (m or {}).get("trending_adds"),
-                "adp_weight": round(fantasy_market_service.adp_weight(weeks_played), 2),
             }
 
     return {
