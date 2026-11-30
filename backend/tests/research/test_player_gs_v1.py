@@ -13,10 +13,20 @@ import pytest
 from research.player_gs_v1 import PLAYER_GS_V1_ENABLED
 from research.player_gs_v1.allocate import allocate_players, apply_injury, reconciliation_gap
 from research.player_gs_v1.script import enforce_attempt_floor
-from research.player_gs_v1.pins import FILE_SHA256, PinError, assert_allow, assert_v5_replay
+from research.player_gs_v1.data import History, cutoff_ns, kickoff_ns
+from research.player_gs_v1.dev2018 import _proe_at
+from research.player_gs_v1.pins import (
+    ELIGIBLE_PARQUET_SHA256,
+    FILE_SHA256,
+    FIT_SHA256,
+    PinError,
+    assert_allow,
+    assert_v5_replay,
+)
 from research.player_gs_v1.run_p7 import (
     LOCKED_PREREG_SHA256,
     call_from_interval,
+    coverage_block,
     crps_from_quantiles,
     holm_success,
     main,
@@ -246,10 +256,12 @@ def test_fallback_fires_only_on_failing_draws_and_skips_rng():
     bad = _all_scramble_box()
     repaired = enforce_attempt_floor(bad)
     assert repaired["fallback_fires"] == 1
+    assert repaired["fallback_branch"][0] == "scramble+target"
     assert repaired["attempts"] is not bad["attempts"]
     sound = _sound_box()
     kept = enforce_attempt_floor(sound)
     assert kept["fallback_fires"] == 0
+    assert list(kept["fallback_branch"]) == [""]
     assert kept["attempts"] is sound["attempts"]
     assert kept["targets"] is sound["targets"]
     left = np.random.default_rng(5)
@@ -296,6 +308,9 @@ def test_all_scramble_draw_gets_one_attempt_and_reconciles():
     packed = allocate_players(fixed, _roster(), _params(), np.random.default_rng(11))
     assert reconciliation_gap(packed) <= 1e-6
     assert int(packed["_team"]["attempts_from_box"][0]) >= 1
+    assert sack_fixed["fallback_branch"][0] == "sack"
+    assert "forced" in empty_fixed["fallback_branch"][0]
+    assert "carry" in empty_fixed["fallback_branch"][0]
 
 
 def test_synthetic_draws_reconcile_and_are_finite():
@@ -305,3 +320,109 @@ def test_synthetic_draws_reconcile_and_are_finite():
     summary = packed["qb1"]["attempts"]
     assert np.isfinite(summary).all()
     assert packed["_team"]["attempts_from_box"].sum() == packed["qb1"]["attempts"].sum() + packed["qb2"]["attempts"].sum()
+
+
+def _kick_frame(when, attempts, yards, game_id):
+    return {
+        "player_id": "p1",
+        "position": "QB",
+        "team": "NYJ",
+        "game_id": game_id,
+        "kickoff_et": when,
+        "attempts": attempts,
+        "completions": attempts / 2,
+        "passing_yards": yards,
+        "passing_tds": 0,
+        "sacks": 0,
+        "carries": 1,
+        "rushing_yards": 4,
+        "rushing_tds": 0,
+        "targets": 0,
+        "receptions": 0,
+        "receiving_yards": 0,
+        "receiving_tds": 0,
+        "interceptions": 0,
+    }
+
+
+def test_cutoff_excludes_the_game_and_later_games():
+    kick = pd.Timestamp("2018-09-16T17:00:00Z")
+    earlier = kick - pd.Timedelta(days=7)
+    later = kick + pd.Timedelta(days=7)
+    frame = pd.DataFrame([
+        _kick_frame(earlier, 10, 100, "earlier"),
+        _kick_frame(kick, 10, 0, "kick"),
+        _kick_frame(later, 10, 1000, "later"),
+    ])
+    us = pd.to_datetime(frame["kickoff_et"], utc=True).astype("int64").to_numpy()
+    ns = kickoff_ns(frame["kickoff_et"])
+    assert int(ns[1]) == int(pd.Timestamp(kick).value)
+    assert int(ns[1]) != int(us[1])
+    assert int(np.searchsorted(us, pd.Timestamp(kick).value, side="left")) == len(us)
+    params = {
+        "slot_priors": {},
+        "league_ypa": 7.0,
+        "league_ypt": 8.0,
+        "int_per_dropback": 0.03,
+        "share_k_att": 8.0,
+        "share_k_car": 8.0,
+        "share_k_tgt": 8.0,
+    }
+    history = History(frame, None, params)
+    at_kick = history.player_row("p1", kick, "QB", 1)
+    assert at_kick["games"] == 1
+    assert at_kick["ypa"] == pytest.approx((100 + 150 * 7.0) / (10 + 150))
+    at_later = history.player_row("p1", later, "QB", 1)
+    assert at_later["games"] == 2
+    assert at_later["ypa"] == pytest.approx((100 + 150 * 7.0) / (20 + 150))
+    before = history.player_row("p1", earlier, "QB", 1)
+    assert before["games"] == 0
+    assert before["ypa"] == 7.0
+    assert history.stat_ewma("p1", kick, "passing_yards") is None
+    assert history.stat_ewma("p1", later + pd.Timedelta(days=1), "passing_yards") == pytest.approx(
+        float(pd.Series([100.0, 0.0, 1000.0]).ewm(halflife=4.0, min_periods=1).mean().iloc[-1])
+    )
+    series = {"NYJ": (ns, np.array([1.0, 2.0, 3.0]))}
+    assert _proe_at(series, "NYJ", kick) == pytest.approx(1.0 / 9.0)
+    assert cutoff_ns(kick) == int(pd.Timestamp(kick).value)
+
+
+def test_fit_and_eligible_are_pinned():
+    fit = ROOT / "research" / "player_gs_v1" / "outputs" / "fit_2015_17.json"
+    eligible = ROOT / "research" / "player_gs_v1" / "eligible" / "eligible_player_games.parquet"
+    assert FILE_SHA256["backend/research/player_gs_v1/outputs/fit_2015_17.json"] == FIT_SHA256
+    assert FILE_SHA256["backend/research/player_gs_v1/eligible/eligible_player_games.parquet"] == ELIGIBLE_PARQUET_SHA256
+    assert_allow(fit)
+    assert_allow(eligible)
+
+
+def test_writer_records_mae_coverage_bias_and_g4_reasons(tmp_path, monkeypatch):
+    monkeypatch.setattr("research.player_gs_v1.run_p7.OUT", tmp_path)
+    rows = [
+        {"stat": "attempts", "actual": 10, "q05": 0, "q10": 2, "q25": 4, "q50": 8, "q75": 12, "q90": 16, "q95": 20},
+        {"stat": "attempts", "actual": 30, "q05": 0, "q10": 2, "q25": 4, "q50": 8, "q75": 12, "q90": 16, "q95": 20},
+    ]
+    block = coverage_block(rows)
+    assert block["attempts"]["n"] == 2
+    assert block["attempts"]["median_mae"] == pytest.approx(12.0)
+    assert block["attempts"]["coverage_50"] == pytest.approx(0.5)
+    assert block["attempts"]["coverage_80"] == pytest.approx(0.5)
+    assert block["attempts"]["coverage_90"] == pytest.approx(0.5)
+    assert block["attempts"]["median_bias"] == pytest.approx(-12.0)
+    reasons = {"reconciliation": 1, "reconciliation_games": 1, "missing_card": 0}
+    write_result({
+        "verdict": "INCONCLUSIVE",
+        "call_a": "INCONCLUSIVE",
+        "call_b": "INCONCLUSIVE",
+        "mean_d_b": 0.01,
+        "pit": {"QB|attempts": {"n": 2, "chi_square": 0.0}},
+        "reported": block,
+        "g4_drop_reasons": reasons,
+    })
+    stored = json.loads((tmp_path / "results.json").read_text())
+    report = (tmp_path / "report.md").read_text()
+    assert stored["reported"]["attempts"]["median_mae"] == pytest.approx(12.0)
+    assert stored["g4_drop_reasons"]["reconciliation"] == 1
+    assert "median MAE 12.0" in report
+    assert "reconciliation: 1" in report
+    assert "Verdict: INCONCLUSIVE" in report

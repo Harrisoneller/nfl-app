@@ -29,6 +29,8 @@ DEPTH_DIR_SHA256 = "abc6177dfc016689d59a6374dbe068f8347bde30634296cff46ae6e6a524
 P6_ELIGIBLE_SHA256 = "9ba913512e13f41db49be7340520ff68d2683f5d6a6c98d3fdc76333c4f2d181"
 MANIFEST_SHA256 = "9ed5531229b3b416dc1981442630eafb2691461415bc2d216a580486122e5ca8"
 FEATURES_SHA256 = "d9399e8f581f621fd5360fdae393e24dadcac74996f017051351457501effad4"
+FIT_SHA256 = "97eeb94fb2b3a5b031e1cbee792c9a99aaf6b200d8d801bede5f397c883fd323"
+ELIGIBLE_PARQUET_SHA256 = "b3ea792eca69bafcd6b9c038672e8fb159fff084b8d75e7cc77bed0d8a4e0197"
 
 PBP_SHA256 = {
     2015: "5100b074c8579696d991013ccb5f27a52cf599f200aa8014ce731be6e52f6aa0",
@@ -58,6 +60,10 @@ MANIFEST_PATH = P3 / "manifest.sha256"
 FEATURES_PATH = DERIVED / "features_v5.parquet"
 V5_REPLAY_PATH = DRIVE / "v5_replay.py"
 CARDS_DIR = DERIVED / "cards"
+FIT_PATH = REPO / "backend" / "research" / "player_gs_v1" / "outputs" / "fit_2015_17.json"
+ELIGIBLE_PARQUET_PATH = (
+    REPO / "backend" / "research" / "player_gs_v1" / "eligible" / "eligible_player_games.parquet"
+)
 
 # Relative to the repo root. Cards are allow-listed by the manifest, not one by one.
 FILE_SHA256 = {
@@ -70,7 +76,31 @@ FILE_SHA256 = {
     "backend/research/nfl_drive_sim/outputs/p5/eligible_player_games.csv": P6_ELIGIBLE_SHA256,
     "backend/research/nfl_drive_sim/outputs/p3/manifest.sha256": MANIFEST_SHA256,
     "backend/research/nfl_drive_sim/outputs/p3/derived/features_v5.parquet": FEATURES_SHA256,
+    "backend/research/player_gs_v1/outputs/fit_2015_17.json": FIT_SHA256,
+    "backend/research/player_gs_v1/eligible/eligible_player_games.parquet": ELIGIBLE_PARQUET_SHA256,
 }
+
+_PINS_CHECKED = False
+
+
+def assert_pins() -> None:
+    """Hash every allow-listed file, and the depth-chart listing, before a load."""
+    global _PINS_CHECKED
+    if _PINS_CHECKED:
+        return
+    for relative in FILE_SHA256:
+        assert_allow(REPO / relative)
+    listing = DEPTH_DIR / "SHA256SUMS"
+    digest = sha256_file(listing)
+    if digest != DEPTH_DIR_SHA256:
+        raise PinError(f"depth listing hash {digest} != {DEPTH_DIR_SHA256}")
+    _PINS_CHECKED = True
+
+
+def read_pinned_text(path: Path) -> str:
+    """Pinned text. ``assert_pins`` runs before the file is opened."""
+    assert_pins()
+    return assert_allow(path).read_text()
 for _season, _digest in PBP_SHA256.items():
     FILE_SHA256[f"backend/research/nfl_drive_sim/outputs/p3/derived/pbp_model/{_season}.parquet"] = _digest
 
@@ -144,10 +174,12 @@ def assert_v5_replay() -> str:
 
 
 def read_parquet(path: Path, columns: list[str] | None = None) -> pd.DataFrame:
+    assert_pins()
     frame = pd.read_parquet(assert_allow(path), columns=columns)
     assert_no_market_columns(frame, Path(path).name)
     return frame
 
 
 def read_bytes(path: Path) -> bytes:
+    assert_pins()
     return assert_allow(path).read_bytes()

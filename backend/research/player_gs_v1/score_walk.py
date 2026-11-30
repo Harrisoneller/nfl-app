@@ -7,7 +7,6 @@ and the naive residual quantiles use kickoffs strictly before the week cutoff.
 from __future__ import annotations
 
 import json
-from pathlib import Path
 
 import numpy as np
 import pandas as pd
@@ -68,12 +67,21 @@ def _reported(info: dict, stat: str) -> bool:
         return info["att_share"] >= ATT_FLOOR
     return _gated(info, stat)
 from .fit import NAIVE_HALF_LIFE, NAIVE_MIN_GAMES, _scrimmage, load_pbp
-from .pins import assert_allow, assert_v5_replay
+from .pins import (
+    ELIGIBLE_PARQUET_PATH,
+    FIT_PATH,
+    assert_allow,
+    assert_pins,
+    assert_v5_replay,
+    read_parquet,
+    read_pinned_text,
+)
 from .run_p7 import (
     NAIVE_STATS,
     OPP_STATS,
     QUANTILE_GRID,
     call_from_interval,
+    coverage_block,
     crps_from_quantiles,
     ensemble_quantiles,
     holm_success,
@@ -84,8 +92,6 @@ from .run_p7 import (
 )
 from .script import simulate_script, team_box
 
-FIT = Path(__file__).resolve().parent / "outputs" / "fit_2015_17.json"
-ELIGIBLE = Path(__file__).resolve().parent / "eligible" / "eligible_player_games.parquet"
 DROP_LIMIT = 0.02
 
 
@@ -141,9 +147,10 @@ def _opp_quantiles(profile, stat: str, volume: dict, imp: float, margin: float) 
 
 
 def run_score() -> dict:
+    assert_pins()
     assert_v5_replay()
-    params = json.loads(FIT.read_text())
-    eligible = pd.read_parquet(ELIGIBLE)
+    params = json.loads(read_pinned_text(FIT_PATH))
+    eligible = read_parquet(ELIGIBLE_PARQUET_PATH)
     schedule = load_schedule()
     cuts = week_cutoffs(schedule)
     stats = load_stats(schedule)
@@ -168,6 +175,18 @@ def run_score() -> dict:
     clusters_a: list[str] = []
     clusters_b: list[str] = []
     pit_values: dict[tuple[str, str], list[float]] = {}
+    reported_rows: list[dict] = []
+    reasons = {
+        "missing_prior": 0,
+        "missing_card": 0,
+        "simulation": 0,
+        "no_roster": 0,
+        "reconciliation": 0,
+        "allocation": 0,
+        "player_missing": 0,
+        "non_finite_quantile": 0,
+        "reconciliation_games": 0,
+    }
     dropped = 0
     scored_a = 0
     scored_b = 0
@@ -187,6 +206,7 @@ def run_score() -> dict:
             game = schedule[schedule["game_id"].astype(str).eq(gid)]
             if len(game) != 1 or gid not in prior_map.index:
                 dropped += len(players)
+                reasons["missing_prior"] += len(players)
                 continue
             game = game.iloc[0]
             card_path = DERIVED / "cards" / f"{int(season)}_{int(week)}_0.pkl"
@@ -197,6 +217,7 @@ def run_score() -> dict:
                 card = None
             if card is None:
                 dropped += len(players)
+                reasons["missing_card"] += len(players)
                 continue
             rng = np.random.default_rng(sim_seed(gid))
             try:
@@ -207,16 +228,17 @@ def run_score() -> dict:
                 )
             except (RuntimeError, ValueError):
                 dropped += len(players)
+                reasons["simulation"] += len(players)
                 continue
             side_pack = {}
-            failed = False
+            fail_reason = None
             for team, opp, plays_n, passes, late, td, trail in (
                 (game.home_team, game.away_team, script["home_plays"], script["home_pass"], script["home_late_runs"], script["home_td"], script["home_trail_db"]),
                 (game.away_team, game.home_team, script["away_plays"], script["away_pass"], script["away_late_runs"], script["away_td"], script["away_trail_db"]),
             ):
                 roster = _roster(roster_index, history, int(season), int(week), team, "REG", cutoff)
                 if len(roster) == 0 or not roster["position"].eq("QB").any():
-                    failed = True
+                    fail_reason = "no_roster"
                     break
                 local = dict(params)
                 local["funnel_pass_z"] = _funnel_at(defense, opp, cutoff, float(params["funnel_pass_center"]))
@@ -226,11 +248,14 @@ def run_score() -> dict:
                         local, rng,
                     )
                     side_pack[canon_team(team)] = (roster, allocate_players(box, roster, local, rng))
-                except (RuntimeError, ValueError):
-                    failed = True
+                except (RuntimeError, ValueError) as exc:
+                    fail_reason = "reconciliation" if str(exc).startswith("reconciliation failed") else "allocation"
                     break
-            if failed:
+            if fail_reason:
                 dropped += len(players)
+                reasons[fail_reason] += len(players)
+                if fail_reason == "reconciliation":
+                    reasons["reconciliation_games"] += 1
                 continue
             margin = float(prior_map.loc[gid, "v5_margin"])
             home_pts = float(prior_map.loc[gid, "v5_home_points"])
@@ -239,16 +264,19 @@ def run_score() -> dict:
                 team = canon_team(player.team)
                 if team not in side_pack or str(player.player_id) not in side_pack[team][1]:
                     dropped += 1
+                    reasons["player_missing"] += 1
                     continue
                 roster, packed = side_pack[team]
                 info = roster[roster["player_id"].astype(str).eq(str(player.player_id))]
                 if len(info) != 1:
                     dropped += 1
+                    reasons["player_missing"] += 1
                     continue
                 info = info.iloc[0].to_dict()
                 summary = summarize(packed[str(player.player_id)])
                 if not np.isfinite(np.fromiter(summary.values(), dtype=float)).all():
                     dropped += 1
+                    reasons["non_finite_quantile"] += 1
                     continue
                 seen = actual.get((gid, str(player.player_id)))
                 if seen is None:
@@ -268,6 +296,18 @@ def run_score() -> dict:
                     if not np.isfinite(value):
                         continue
                     pit_values.setdefault((str(player.position), stat), []).append(pit_midrank(draws, value))
+                    if all(f"{stat}_q{level}" in summary for level in ("05", "10", "25", "50", "75", "90", "95")):
+                        reported_rows.append({
+                            "stat": stat,
+                            "actual": value,
+                            "q05": summary[f"{stat}_q05"],
+                            "q10": summary[f"{stat}_q10"],
+                            "q25": summary[f"{stat}_q25"],
+                            "q50": summary[f"{stat}_q50"],
+                            "q75": summary[f"{stat}_q75"],
+                            "q90": summary[f"{stat}_q90"],
+                            "q95": summary[f"{stat}_q95"],
+                        })
                     if stat == "fantasy_ppr" or not _gated(info, stat):
                         continue
                     scale = float(params["crps_scales"][stat])
@@ -306,6 +346,8 @@ def run_score() -> dict:
             "n_eligible": n_eligible,
             "n_scored_a": scored_a,
             "n_scored_b": scored_b,
+            "reported": coverage_block(reported_rows),
+            "g4_drop_reasons": reasons,
         }
         write_result(payload)
         return payload
@@ -342,6 +384,8 @@ def run_score() -> dict:
             f"{position}|{stat}": pit_uniformity(np.asarray(values, dtype=float))
             for (position, stat), values in sorted(pit_values.items())
         },
+        "reported": coverage_block(reported_rows),
+        "g4_drop_reasons": reasons,
     }
     write_result(payload)
     return payload

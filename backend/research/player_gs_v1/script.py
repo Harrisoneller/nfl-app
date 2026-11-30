@@ -255,6 +255,7 @@ def enforce_attempt_floor(box: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     if n_fired == 0:
         out = dict(box)
         out["fallback_fires"] = 0
+        out["fallback_branch"] = np.full(len(np.asarray(box["attempts"])), "", dtype=object)
         return out
     attempts = np.asarray(box["attempts"], dtype=int).copy()
     sacks = np.asarray(box["sacks"], dtype=int).copy()
@@ -281,6 +282,24 @@ def enforce_attempt_floor(box: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     carries_now = designed + kneels + scrambles
     need_carry = fired & (rush_td > 0) & (carries_now == 0)
     designed = designed + need_carry.astype(int)
+    labels = np.full(attempts.shape[0], "", dtype=object)
+    for index in np.flatnonzero(fired):
+        parts: list[str] = []
+        if from_scramble[index]:
+            parts.append("scramble")
+        elif from_sack[index]:
+            parts.append("sack")
+        elif from_designed[index]:
+            parts.append("designed")
+        elif from_kneel[index]:
+            parts.append("kneel")
+        elif forced[index]:
+            parts.append("forced")
+        if need_target[index]:
+            parts.append("target")
+        if need_carry[index]:
+            parts.append("carry")
+        labels[index] = "+".join(parts)
     out = dict(box)
     out["attempts"] = attempts
     out["sacks"] = sacks
@@ -290,6 +309,7 @@ def enforce_attempt_floor(box: dict[str, np.ndarray]) -> dict[str, np.ndarray]:
     out["targets"] = targets
     out["carries"] = designed + kneels + scrambles
     out["fallback_fires"] = n_fired
+    out["fallback_branch"] = labels
     return out
 
 

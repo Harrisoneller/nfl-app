@@ -2,7 +2,7 @@
 
 Status: draft
 
-This document is a draft. QA locks it by replacing `LOCKED_PREREG_SHA256` in `run_p7.py`. That constant is `PLACEHOLDER_QA_LOCK`. The runner refuses to score while the preregistration sha256 differs from that constant. This draft does not score 2019-2025. The 2018 gate table is run 2 and is not rescored.
+This document is a draft. QA locks it by replacing `LOCKED_PREREG_SHA256` in `run_p7.py`. That constant is `PLACEHOLDER_QA_LOCK`. The runner refuses to score while the preregistration sha256 differs from that constant. This draft does not score 2019-2025. The 2018 gate table is run 3. Runs 1 and 2 are superseded (leaky) and were not overwritten.
 
 The flag `PLAYER_GS_V1_ENABLED` stays false. No live route imports this package.
 
@@ -107,7 +107,11 @@ A quarterback rushing cell uses the same gate as quarterback passing: at least 2
 
 Dispersion parameters are fit on regular seasons 2015, 2016, and 2017 only. 2018 is dev only. The dev check below is not a ship gate and is not refit.
 
-The scored window is the 2019-2025 regular season, walk-forward by week. The cutoff for `(season, week)` is the first regular-season kickoff that week on the full pinned schedule. Kickoff is `gameday` plus `gametime`, read as America/New_York. A missing clock is 13:00 Eastern. Every lookup is a strict `<` against that cutoff. An equal kickoff is out.
+The scored window is the 2019-2025 regular season, walk-forward by week. The cutoff for `(season, week)` is the first regular-season kickoff that week on the full pinned schedule. Kickoff is `gameday` plus `gametime`, read as America/New_York. A missing clock is 13:00 Eastern. Stored kickoffs and the cutoff are both nanoseconds. `kickoff_ns` reads the source unit, scales microseconds by 1000, and checks the first value against `Timestamp.value`. `searchsorted(..., side="left")` then drops an equal kickoff. A later kickoff is out.
+
+Runs 1 and 2, and `dev_2018_targeted_2games.json`, stored `datetime64[us].astype("int64")` microseconds and compared them with `Timestamp.value` nanoseconds. That comparison kept the scored game and later games in the share and in the comparator-(b) EWMA. Those files are superseded (leaky). Run 3 is the gate.
+
+That mismatch is not on the P6 path. `run_p6.py` does not import this `History`. `priors.py` searchsorts one `astype("int64")` array against itself. `run_p5.py` searchsorts a datetime series against a Timestamp. `skill_roster.py` compares `Timestamp.value` with `Timestamp.value`. The pinned schedule's parsed kickoffs are `datetime64[us, UTC]`, and a same-unit searchsorted at that kickoff excludes the row.
 
 The 2026 forward freeze is committed and hashed before kickoff, on the totals-freeze sidecar pattern in `freeze_week.py` and `TOTALS_PREREG.md`. Each week writes `inputs.json` with `freeze_timestamp_utc`, the projection file, and `manifest.sha256`. The commit time and `freeze_timestamp_utc` both have to be strictly before that week's first regular-season kickoff. The script aborts unless the current time is strictly before that kickoff, and it refuses any game whose own kickoff is already past. A missed week is `late_freeze`. It is not backfilled and it is not rerun.
 
@@ -125,7 +129,7 @@ Volume stats for G2 are attempts, completions, passing yards, carries, rushing y
 
 Decision D5: if the QB part of G2 misses and the skill-position part of G2 passes, skill positions may ship first behind the flag, with Harrison's explicit OK. Quarterback lines stay off.
 
-Disclosure. On the 2018 dev run, quarterback passing-yards 80% coverage was 0.8691756272401434, which is above the G2 band [0.75, 0.85]. The dev bar was only 80% coverage ≥ 0.74 for attempts and passing yards. That bar was met. The parameters were not changed after seeing 0.8691756272401434. G2 is not loosened.
+Disclosure. On the leaky 2018 runs, quarterback passing-yards 80% coverage was 0.8691756272401434. On run 3 it is 0.8761726078799249. Both sit above the G2 band [0.75, 0.85]. The dev bar was only 80% coverage ≥ 0.74 for attempts and passing yards. Run 3 met that bar. The parameters were not changed after either figure. G2 is not loosened.
 
 ## 6. Eligibility and drops
 
@@ -133,7 +137,7 @@ A missing actual or a DNP is unscored. It is not a drop. The player-game stays i
 
 A drop is only a missing model input or a non-finite quantile for a stat the gate kept. The drop rate is dropped eligible player-games divided by 33322. A rate above 0.02 makes the run VOID. `results.json` and `report.md` are written by `write_result` from one `verdict` string.
 
-The eligible set is `backend/research/player_gs_v1/eligible/eligible_player_games.parquet`, sha256 `b3ea792eca69bafcd6b9c038672e8fb159fff084b8d75e7cc77bed0d8a4e0197`, n = 33322. It is the P6 file `outputs/p5/eligible_player_games.csv`, sha256 `9ba913512e13f41db49be7340520ff68d2683f5d6a6c98d3fdc76333c4f2d181`, restricted to regular-season 2019, 2020, 2021, 2022, 2023, 2024, and 2025. Counts: 2019 4420, 2020 4574, 2021 4846, 2022 4840, 2023 4875, 2024 4826, 2025 4941. Positions: QB 3974, RB 8664, WR 13909, TE 6775. The file has no actual from the game being pinned.
+The eligible set is `backend/research/player_gs_v1/eligible/eligible_player_games.parquet`, sha256 `b3ea792eca69bafcd6b9c038672e8fb159fff084b8d75e7cc77bed0d8a4e0197`, n = 33322. `assert_pins` hashes that file and `outputs/fit_2015_17.json` (sha256 `97eeb94fb2b3a5b031e1cbee792c9a99aaf6b200d8d801bede5f397c883fd323`) before any load. Both are on the allow-list. It is the P6 file `outputs/p5/eligible_player_games.csv`, sha256 `9ba913512e13f41db49be7340520ff68d2683f5d6a6c98d3fdc76333c4f2d181`, restricted to regular-season 2019, 2020, 2021, 2022, 2023, 2024, and 2025. Counts: 2019 4420, 2020 4574, 2021 4846, 2022 4840, 2023 4875, 2024 4826, 2025 4941. Positions: QB 3974, RB 8664, WR 13909, TE 6775. The file has no actual from the game being pinned.
 
 The role gate, already applied in that P6 file and reapplied at score time on pre-cutoff shares, is at least 2 prior games and one of: quarterback attempt share ≥ 0.40, running-back carry share ≥ 0.08, or running-back, wide-receiver, or tight-end target share ≥ 0.04. Failing the gate is not a drop.
 
@@ -153,9 +157,9 @@ If that draw has a passing touchdown and zero targets, add 1 target and cap targ
 
 The converted play's yards do not move with it. The new attempt is scored later with the player's shrunk yards per attempt, the same efficiency draw as the other attempts. No EPA is stored on the play, so EPA does not move either.
 
-The per-game generator stays `numpy.random.default_rng(sim_seed(game_id))`. On a draw that does not fire, the floor consumes no random number, so the allocation stream is the same as a path that skips the floor. `test_fallback_fires_only_on_failing_draws_and_skips_rng` checks that. Byte-identity of the stored 254-game outputs is implied by that test. It was not re-verified by resimulating those games.
+The per-game generator stays `numpy.random.default_rng(sim_seed(game_id))`. On a draw that does not fire, the floor consumes no random number, so the allocation stream is the same as a path that skips the floor. `test_fallback_fires_only_on_failing_draws_and_skips_rng` checks that. Run 3 is not a byte copy of run 2: the cutoff fix changes which games enter the share. The floor itself is not what moved those cells.
 
-Run 2 executed an earlier form, rule v1: steps 1 and 2 only, and a raise when neither a scramble nor a sack was available. That form still dropped the two games. The final order above, including the target and the designed-carry repair, is rule v2. The targeted check ran rule v2.
+Run 2 executed an earlier form, rule v1: steps 1 and 2 only, and a raise when neither a scramble nor a sack was available. That form still dropped the two games. The final order above, including the target and the designed-carry repair, is rule v2. Each fired draw records its branch: scramble, sack, designed, kneel, or forced, then `target` and `carry` when those repairs apply.
 
 ### Counts
 
@@ -285,9 +289,9 @@ Market data is not an input, a prior, a weight, or a fit or calibration target. 
 
 ## 8. 2018 dev check
 
-Three recorded steps. Same fit file, sha256 `97eeb94fb2b3a5b031e1cbee792c9a99aaf6b200d8d801bede5f397c883fd323`. Same per-game seed, `numpy.random.default_rng(sim_seed(game_id))`. The dev gate table is run 2 and is not replaced. The bar is unchanged: quarterback attempts and passing-yards 80% coverage ≥ 0.74. Median bias is the median of (q50 − actual).
+Four recorded steps. Same fit file, sha256 `97eeb94fb2b3a5b031e1cbee792c9a99aaf6b200d8d801bede5f397c883fd323`. Same per-game seed, `numpy.random.default_rng(sim_seed(game_id))`. The dev gate table is run 3. The bar is unchanged: quarterback attempts and passing-yards 80% coverage ≥ 0.74. Median bias is the median of (q50 − actual). Runs 1 and 2 and the first targeted file are superseded (leaky) because the cutoff comparison mixed microseconds with nanoseconds. The sidecar is `outputs/SUPERSEDED_leaky.txt`. Those files were not overwritten.
 
-Run 1 is `outputs/dev_2018_coverage.json`, sha256 `36b6c7928304b580fe4696accdb55006e0d8c5b6d9aada876c1082d1615225e9`. It is superseded. The note is `outputs/SUPERSEDED_dev_2018_coverage_run1.txt`. The file is not overwritten. 256 games, 254 ran, 2 dropped (`2018_04_NYJ_JAX`, `2018_12_NYG_PHI`), drop rate 0.0078125. Reconciliation max abs error on the games that ran: 4.547473508864641e-13. Attempts 80% coverage 0.8261648745519713. Passing yards 80% coverage 0.8691756272401434. `dev_check_passed` is true.
+Run 1 is `outputs/dev_2018_coverage.json`, sha256 `36b6c7928304b580fe4696accdb55006e0d8c5b6d9aada876c1082d1615225e9`. Superseded (leaky). The earlier note is `outputs/SUPERSEDED_dev_2018_coverage_run1.txt`. 256 games, 254 ran, 2 dropped (`2018_04_NYJ_JAX`, `2018_12_NYG_PHI`), drop rate 0.0078125. Reconciliation max abs error on the games that ran: 4.547473508864641e-13. Attempts 80% coverage 0.8261648745519713. Passing yards 80% coverage 0.8691756272401434. `dev_check_passed` is true on that leaky file.
 
 Run 1 table:
 
@@ -304,15 +308,38 @@ Run 1 table:
 
 Passing touchdowns, n 558: 0.7383512544802867 / 0.8781362007168458 / 0.9247311827956989, median bias -1.0. Interceptions, n 558: 0.7777777777777778 / 0.8888888888888888 / 0.9193548387096774, median bias 0.0. Rushing touchdowns, n 1157: 0.8867761452031115 / 0.9343128781331028 / 0.9611063094209161, median bias 0.0. Receiving touchdowns, n 3894: 0.8664612223934258 / 0.9288649203903441 / 0.9535182331792501, median bias 0.0.
 
-Run 2 is `outputs/dev_2018_coverage_run2.json`, sha256 `7ab85bbd78a16b2ba2a4a851857e32a3d06d9b89012e2ccc7aeafe6aa3285182`. It loaded the fit file and did not refit. Rule v1. 256 games, 254 ran, the same 2 games dropped, drop rate 0.0078125. Reconciliation max abs error 4.547473508864641e-13. Attempts 80% coverage 0.8261648745519713. Passing yards 80% coverage 0.8691756272401434. `dev_check_passed` is true. The coverage object is cell for cell the same as run 1, including every n, coverage, and median bias above. CPU-seconds per game mean 3.6788660257578165. Peak RSS 1915448 KB. The bar was met. Because that coverage object equals run 1, there is no coverage move above 0.01, and no such flag is set.
+Run 2 is `outputs/dev_2018_coverage_run2.json`, sha256 `7ab85bbd78a16b2ba2a4a851857e32a3d06d9b89012e2ccc7aeafe6aa3285182`. Superseded (leaky). It loaded the fit file and did not refit. Rule v1. 256 games, 254 ran, the same 2 games dropped, drop rate 0.0078125. Reconciliation max abs error 4.547473508864641e-13. Attempts 80% coverage 0.8261648745519713. Passing yards 80% coverage 0.8691756272401434. `dev_check_passed` is true on that leaky file. The coverage object is cell for cell the same as run 1. CPU-seconds per game mean 3.6788660257578165. Peak RSS 1915448 KB. Because that coverage object equals run 1, there was no coverage move above 0.01 between those two leaky runs, and no such flag was set.
 
-The targeted check is not a coverage rerun and does not change the gate table. It resimulated only `2018_04_NYJ_JAX` and `2018_12_NYG_PHI` under rule v2, with each game's original `sim_seed`, and did not resimulate the other 254 games. Output: `outputs/dev_2018_targeted_2games.json`, sha256 `df221b2b717c7589816d0752006fd3296638bca808fd877d2f445412d4f240ad`. Fallback fires: `2018_04_NYJ_JAX` 1, `2018_12_NYG_PHI` 1. Reconciliation passed on every draw of both games. The maximum absolute reconciliation error is 3.410605131648481e-13. Per-stat summaries in that file are for those two games only. A supplemental 256-game line in the same file is labeled NON-GATING. It adds the two games' hit counts to run 2's 254 games, reconstructing run 2's hits as round(rate × n). It is not the gate.
+The first targeted check is `outputs/dev_2018_targeted_2games.json`, sha256 `df221b2b717c7589816d0752006fd3296638bca808fd877d2f445412d4f240ad`. Superseded (leaky). It resimulated only `2018_04_NYJ_JAX` and `2018_12_NYG_PHI` under rule v2. Fallback fires: 1 and 1. Reconciliation passed on every draw. The maximum absolute error is 3.410605131648481e-13. It is not the gate.
+
+Run 3 is `outputs/dev_2018_coverage_run3.json`, sha256 `f026a80974d4162c649bfee2a38c58250696b07f01072c81cfd8be85bcbcd67b`. This is the gate. Same fit, no refit, same seeds, cutoff in nanoseconds on both sides. 256 games, 256 ran, 0 dropped, drop rate 0.0. Reconciliation max abs error 4.547473508864641e-13. Attempts 80% coverage 0.8480300187617261. Passing yards 80% coverage 0.8761726078799249. `dev_check_passed` is true. CPU-seconds per game mean 3.738263773933594. Peak RSS 1912252 KB. The bar was met. Nothing was tuned after this table.
+
+Run 3 table:
+
+| stat | n | 50% | 80% | 90% | median bias |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| attempts | 533 | 0.5553470919324578 | 0.8480300187617261 | 0.9118198874296435 | -3.0 |
+| completions | 533 | 0.5628517823639775 | 0.851782363977486 | 0.924953095684803 | -4.0 |
+| passing_yards | 533 | 0.5328330206378987 | 0.8761726078799249 | 0.9455909943714822 | -35.0 |
+| carries | 1118 | 0.5313059033989267 | 0.7906976744186046 | 0.9016100178890877 | -3.0 |
+| rushing_yards | 1118 | 0.4552772808586762 | 0.761180679785331 | 0.8846153846153846 | -9.578233668572599 |
+| targets | 3775 | 0.6018543046357616 | 0.8325827814569536 | 0.9165562913907285 | -1.0 |
+| receptions | 3775 | 0.5909933774834437 | 0.832317880794702 | 0.919205298013245 | -1.0 |
+| receiving_yards | 3775 | 0.4429139072847682 | 0.7698013245033113 | 0.8921854304635761 | -8.036097253725558 |
+
+Passing touchdowns, n 533: 0.7448405253283302 / 0.8799249530956847 / 0.9287054409005628, median bias 0.0. Interceptions, n 533: 0.7842401500938087 / 0.8986866791744841 / 0.9287054409005628, median bias 0.0. Rushing touchdowns, n 1118: 0.8729874776386404 / 0.9338103756708408 / 0.9570661896243292, median bias 0.0. Receiving touchdowns, n 3775: 0.8635761589403973 / 0.9255629139072847 / 0.9533774834437087, median bias 0.0.
+
+Against run 2, attempts 80% moved by 0.021865144209754828 and passing yards 80% moved by 0.0069969806397814915. The role-gate n fell because the scored game and later games no longer enter the share: attempts 558 to 533, completions 558 to 533, passing yards 558 to 533, carries 1157 to 1118, rushing yards 1157 to 1118, targets 3894 to 3775, receptions 3894 to 3775, receiving yards 3894 to 3775.
+
+The targeted recheck under the same fixed code is `outputs/dev_2018_targeted_2games_run3.json`, sha256 `746978cc255604745c18c8c8d41d2049e2be9544953429c1d60e9eb324d63240`. It resimulated only `2018_04_NYJ_JAX` and `2018_12_NYG_PHI` with their original seeds. Reconciliation passed on every draw. The maximum absolute error is 4.547473508864641e-13. Fallback fires: 0 and 0. Each draw's branch is stored per team; every branch string is empty. It is not a coverage rerun and it does not replace the run 3 table.
 
 Recorded hashes:
 
-- Run 1, no floor, 2 drops: `outputs/dev_2018_coverage.json`, sha256 `36b6c7928304b580fe4696accdb55006e0d8c5b6d9aada876c1082d1615225e9`.
-- Run 2, rule v1, 2 drops, coverage identical to run 1: `outputs/dev_2018_coverage_run2.json`, sha256 `7ab85bbd78a16b2ba2a4a851857e32a3d06d9b89012e2ccc7aeafe6aa3285182`.
-- Targeted check, rule v2, both games reconcile, not a coverage rerun: `outputs/dev_2018_targeted_2games.json`, sha256 `df221b2b717c7589816d0752006fd3296638bca808fd877d2f445412d4f240ad`.
+- Run 1, no floor, 2 drops, superseded (leaky): `outputs/dev_2018_coverage.json`, sha256 `36b6c7928304b580fe4696accdb55006e0d8c5b6d9aada876c1082d1615225e9`.
+- Run 2, rule v1, 2 drops, coverage identical to run 1, superseded (leaky): `outputs/dev_2018_coverage_run2.json`, sha256 `7ab85bbd78a16b2ba2a4a851857e32a3d06d9b89012e2ccc7aeafe6aa3285182`.
+- Targeted check, rule v2, superseded (leaky): `outputs/dev_2018_targeted_2games.json`, sha256 `df221b2b717c7589816d0752006fd3296638bca808fd877d2f445412d4f240ad`.
+- Run 3, nanosecond cutoff, 0 drops, the gate: `outputs/dev_2018_coverage_run3.json`, sha256 `f026a80974d4162c649bfee2a38c58250696b07f01072c81cfd8be85bcbcd67b`.
+- Targeted recheck, same fixed code: `outputs/dev_2018_targeted_2games_run3.json`, sha256 `746978cc255604745c18c8c8d41d2049e2be9544953429c1d60e9eb324d63240`.
 
 ## 9. Cost
 

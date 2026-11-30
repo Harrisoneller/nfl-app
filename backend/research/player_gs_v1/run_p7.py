@@ -146,8 +146,39 @@ def score() -> dict:
     return run_score()
 
 
+def coverage_block(rows: list[dict]) -> dict[str, dict]:
+    """MAE of the median, 50/80/90 coverage, and median bias. Not a call."""
+    grouped: dict[str, list[dict]] = {}
+    for row in rows:
+        grouped.setdefault(str(row["stat"]), []).append(row)
+    out: dict[str, dict] = {}
+    for stat, items in sorted(grouped.items()):
+        actual = np.asarray([float(item["actual"]) for item in items], dtype=float)
+        q50 = np.asarray([float(item["q50"]) for item in items], dtype=float)
+        q25 = np.asarray([float(item["q25"]) for item in items], dtype=float)
+        q75 = np.asarray([float(item["q75"]) for item in items], dtype=float)
+        q10 = np.asarray([float(item["q10"]) for item in items], dtype=float)
+        q90 = np.asarray([float(item["q90"]) for item in items], dtype=float)
+        q05 = np.asarray([float(item["q05"]) for item in items], dtype=float)
+        q95 = np.asarray([float(item["q95"]) for item in items], dtype=float)
+        n = int(len(items))
+        out[stat] = {
+            "n": n,
+            "median_mae": float(np.mean(np.abs(q50 - actual))),
+            "coverage_50": float(np.mean((q25 <= actual) & (actual <= q75))),
+            "coverage_80": float(np.mean((q10 <= actual) & (actual <= q90))),
+            "coverage_90": float(np.mean((q05 <= actual) & (actual <= q95))),
+            "median_bias": float(np.median(q50 - actual)),
+        }
+    return out
+
+
 def write_result(payload: dict) -> None:
-    """``results.json`` and ``report.md`` share one verdict string."""
+    """``results.json`` and ``report.md`` share one verdict string.
+
+    Alongside CRPS and PIT, the files carry MAE of the median, 50/80/90
+    coverage, median bias, and the G4 drop reasons.
+    """
     OUT.mkdir(parents=True, exist_ok=True)
     verdict = str(payload["verdict"])
     payload = dict(payload)
@@ -161,7 +192,25 @@ def write_result(payload: dict) -> None:
         f"Call versus stripped opp-v1: {payload.get('call_a')}",
         f"Call versus naive EWMA: {payload.get('call_b')}",
         "",
+        "## Reported",
+        "",
     ]
+    reported = payload.get("reported") or {}
+    if not reported:
+        lines.append("No reported cells.")
+    for stat, cell in sorted(reported.items()):
+        lines.append(
+            f"{stat}: n {cell['n']}, median MAE {cell['median_mae']}, "
+            f"50% {cell['coverage_50']}, 80% {cell['coverage_80']}, "
+            f"90% {cell['coverage_90']}, median bias {cell['median_bias']}"
+        )
+    lines.extend(["", "## G4 drop reasons", ""])
+    reasons = payload.get("g4_drop_reasons") or {}
+    if not reasons:
+        lines.append("No G4 drop reasons.")
+    for name, count in sorted(reasons.items()):
+        lines.append(f"{name}: {count}")
+    lines.append("")
     (OUT / "report.md").write_text("\n".join(lines))
 
 

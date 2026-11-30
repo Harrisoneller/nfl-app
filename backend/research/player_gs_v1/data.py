@@ -22,6 +22,7 @@ from .pins import (
     PLAYER_STATS_PATH,
     RAW_PLAYER_STATS_PATH,
     SCHEDULE_PATH,
+    assert_pins,
     assert_v5_replay,
     read_parquet,
 )
@@ -31,6 +32,37 @@ STAT_COLUMNS = (
     "carries", "rushing_yards", "rushing_tds",
     "targets", "receptions", "receiving_yards", "receiving_tds",
 )
+
+# Integer epochs from ``astype("int64")`` keep the source resolution.
+# This pandas build stores tz-aware instants as microseconds, while
+# ``Timestamp.value`` is always nanoseconds. Both sides of a cutoff go
+# through ``kickoff_ns`` so the comparison is nanoseconds either way.
+_NS_PER_UNIT = {"ns": 1, "us": 1_000, "ms": 1_000_000, "s": 1_000_000_000}
+
+
+def kickoff_ns(values) -> np.ndarray:
+    """Nanoseconds since the epoch. The source unit is scaled and checked."""
+    stamps = pd.to_datetime(values, utc=True)
+    if isinstance(stamps, pd.Timestamp):
+        stamps = pd.Series([stamps])
+    unit = getattr(stamps.dtype, "unit", None)
+    if unit not in _NS_PER_UNIT:
+        raise RuntimeError(f"kickoff dtype {stamps.dtype} has unit {unit}")
+    raw = stamps.astype("int64").to_numpy(dtype=np.int64, copy=True)
+    scaled = raw * np.int64(_NS_PER_UNIT[unit])
+    if len(stamps):
+        expected = int(pd.Timestamp(stamps.iloc[0]).value)
+        if int(scaled[0]) != expected:
+            raise RuntimeError(f"kickoff ns {int(scaled[0])} != Timestamp.value {expected}")
+        back = pd.to_datetime(scaled[:1], utc=True, unit="ns")
+        if getattr(back.dtype, "unit", None) != "ns":
+            raise RuntimeError(f"normalized kickoff unit is {back.dtype}, expected ns")
+    return scaled
+
+
+def cutoff_ns(cutoff) -> int:
+    """The cutoff as nanoseconds, through the same conversion as stored kicks."""
+    return int(kickoff_ns(pd.Series([cutoff]))[0])
 
 
 def load_schedule() -> pd.DataFrame:
@@ -96,6 +128,7 @@ def load_stats(schedule: pd.DataFrame) -> pd.DataFrame:
 
 
 def load_charts() -> pd.DataFrame:
+    assert_pins()
     assert_v5_replay()
     return load_pinned_depth_charts()
 
@@ -168,7 +201,7 @@ class History:
         frame["tgt_sh"] = np.divide(frame["targets"], totals["targets"].clip(lower=1))
         out: dict[str, dict[str, np.ndarray]] = {}
         for pid, part in frame.groupby("player_id", sort=False):
-            kicks = pd.to_datetime(part["kickoff_et"], utc=True).astype("int64").to_numpy()
+            kicks = kickoff_ns(part["kickoff_et"])
             out[str(pid)] = {
                 "kick": kicks,
                 "att_sh": part["att_sh"].to_numpy(dtype=float),
@@ -198,7 +231,7 @@ class History:
         out: dict[str, dict[str, np.ndarray]] = {}
         for team, part in grouped.groupby("team", sort=False):
             part = part.sort_values("kickoff_et")
-            kicks = pd.to_datetime(part["kickoff_et"], utc=True).astype("int64").to_numpy()
+            kicks = kickoff_ns(part["kickoff_et"])
             att = part["attempts"].to_numpy(dtype=float)
             sacks = part["sacks"].to_numpy(dtype=float)
             out[str(team)] = {"kick": kicks, "attempts": att, "sacks": sacks}
@@ -226,10 +259,7 @@ class History:
         state = self.player.get(str(player_id))
         if state is None:
             return base
-        limit = pd.Timestamp(cutoff)
-        if limit.tzinfo is None:
-            limit = limit.tz_localize("UTC")
-        end = int(np.searchsorted(state["kick"], limit.value, side="left"))
+        end = int(np.searchsorted(state["kick"], cutoff_ns(cutoff), side="left"))
         if end <= 0:
             return base
         base["games"] = end
@@ -262,10 +292,7 @@ class History:
         state = self.player.get(str(player_id))
         if state is None or stat not in state:
             return None
-        limit = pd.Timestamp(cutoff)
-        if limit.tzinfo is None:
-            limit = limit.tz_localize("UTC")
-        end = int(np.searchsorted(state["kick"], limit.value, side="left"))
+        end = int(np.searchsorted(state["kick"], cutoff_ns(cutoff), side="left"))
         if end < 2:
             return None
         return float(pd.Series(state[stat][:end]).ewm(halflife=halflife, min_periods=1).mean().iloc[-1])

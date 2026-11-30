@@ -1,0 +1,7 @@
+superseded (leaky)
+
+dev_2018_coverage.json, dev_2018_coverage_run2.json, and dev_2018_targeted_2games.json are superseded (leaky).
+
+History and the PROE lookup stored kickoffs with datetime64[us].astype("int64"), which is microseconds, and compared those integers to Timestamp.value, which is nanoseconds. searchsorted therefore kept the scored game and every later game. Those three files are not the gate. Do not overwrite them.
+
+The gate is dev_2018_coverage_run3.json. The targeted recheck under the same fixed code is dev_2018_targeted_2games_run3.json.

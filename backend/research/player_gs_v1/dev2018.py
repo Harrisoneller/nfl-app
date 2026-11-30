@@ -20,7 +20,17 @@ from research.nfl_drive_sim.teams import canon
 from research.nfl_drive_sim.v5_replay import sim_seed
 
 from .allocate import allocate_players, reconciliation_gap, summarize
-from .data import History, fit_window, load_charts, load_schedule, load_stats, team_prior, week_cutoffs
+from .data import (
+    History,
+    cutoff_ns,
+    fit_window,
+    kickoff_ns,
+    load_charts,
+    load_schedule,
+    load_stats,
+    team_prior,
+    week_cutoffs,
+)
 from .fit import (
     ATT_FLOOR,
     CAR_FLOOR,
@@ -34,7 +44,7 @@ from .fit import (
     pass_probability,
     write_fit,
 )
-from .pins import assert_allow, assert_v5_replay
+from .pins import FIT_PATH, assert_allow, assert_v5_replay, read_pinned_text
 from .script import simulate_script, team_box
 
 OUT = Path(__file__).resolve().parent / "outputs"
@@ -97,9 +107,9 @@ def _proe_series(scrim: pd.DataFrame, coef: dict) -> dict[str, tuple[np.ndarray,
     for team, part in grouped.groupby("posteam", sort=False):
         part = part.sort_values("kickoff_et")
         resid = _logit(part["rate"].to_numpy(dtype=float)) - _logit(part["pred"].to_numpy(dtype=float))
-    ewm = pd.Series(resid).ewm(halflife=6.0, min_periods=1).mean().to_numpy(dtype=float)
-    kicks = pd.to_datetime(part["kickoff_et"], utc=True).astype("int64").to_numpy()
-    out[str(team)] = (kicks, ewm)
+        ewm = pd.Series(resid).ewm(halflife=6.0, min_periods=1).mean().to_numpy(dtype=float)
+        kicks = kickoff_ns(part["kickoff_et"])
+        out[str(team)] = (kicks, ewm)
     return out
 
 
@@ -108,10 +118,7 @@ def _proe_at(series, team: str, cutoff) -> float:
     if stored is None:
         return 0.0
     kicks, ewm = stored
-    limit = pd.Timestamp(cutoff)
-    if limit.tzinfo is None:
-        limit = limit.tz_localize("UTC")
-    end = int(np.searchsorted(kicks, limit.value, side="left"))
+    end = int(np.searchsorted(kicks, cutoff_ns(cutoff), side="left"))
     if end <= 0 or not np.isfinite(ewm[end - 1]):
         return 0.0
     return float(end / (end + 8.0) * ewm[end - 1])
@@ -153,7 +160,13 @@ def _empty_bucket() -> dict:
     return {"n": 0, "c50": 0, "c80": 0, "c90": 0, "bias": [], "abs_med": []}
 
 
-def run(*, coverage_name: str = "dev_2018_coverage.json", refit: bool = True) -> dict:
+LEAKY_COVERAGE = ("dev_2018_coverage.json", "dev_2018_coverage_run2.json")
+LEAKY_TARGETED = "dev_2018_targeted_2games.json"
+
+
+def run(*, coverage_name: str = "dev_2018_coverage_run3.json", refit: bool = False) -> dict:
+    if coverage_name in LEAKY_COVERAGE:
+        raise RuntimeError(f"refusing to overwrite leaky {coverage_name}")
     assert_v5_replay()
     for season in (*FIT_SEASONS, 2018):
         assert_allow(DERIVED / "pbp_model" / f"{season}.parquet")
@@ -168,7 +181,7 @@ def run(*, coverage_name: str = "dev_2018_coverage.json", refit: bool = True) ->
         write_fit(params, OUT / "fit_2015_17.json")
         print("fit written", flush=True)
     else:
-        params = json.loads((OUT / "fit_2015_17.json").read_text())
+        params = json.loads(read_pinned_text(FIT_PATH))
         print("fit loaded", flush=True)
     plays = load_pbp((*FIT_SEASONS, 2018))
     plays = plays.merge(schedule[["game_id", "kickoff_et"]], on="game_id", how="left")
@@ -337,38 +350,13 @@ def _coverage_from_buckets(buckets: dict) -> dict:
     return report
 
 
-def _supplement_run2(added: dict) -> dict:
-    """NON-GATING. Run 2's 254 games plus the two targeted games. Not the gate."""
-    stored = json.loads((OUT / "dev_2018_coverage_run2.json").read_text())
-    combined = {}
-    for stat, prior in stored["coverage"].items():
-        extra = added.get(stat, {"n": 0, "c50": 0, "c80": 0, "c90": 0})
-        n0 = int(prior["n"])
-        n1 = int(extra["n"])
-        n = n0 + n1
-        def _hits(rate, n_rows):
-            if n_rows == 0 or rate is None:
-                return 0
-            return int(round(float(rate) * n_rows))
-        c50 = _hits(prior["coverage_50"], n0) + int(extra["c50"])
-        c80 = _hits(prior["coverage_80"], n0) + int(extra["c80"])
-        c90 = _hits(prior["coverage_90"], n0) + int(extra["c90"])
-        combined[stat] = {
-            "n": n,
-            "coverage_50": None if n == 0 else c50 / n,
-            "coverage_80": None if n == 0 else c80 / n,
-            "coverage_90": None if n == 0 else c90 / n,
-            "label": "NON-GATING",
-        }
-    return {
-        "label": "NON-GATING",
-        "note": "run2's 254 games plus the two targeted games. Not the dev gate.",
-        "coverage": combined,
-    }
-
-
-def run_targeted(game_ids: tuple[str, ...] = TARGETED_GAMES) -> dict:
-    """Resimulate only the named 2018 games. Does not rewrite the gate file."""
+def run_targeted(
+    game_ids: tuple[str, ...] = TARGETED_GAMES,
+    dest_name: str = "dev_2018_targeted_2games_run3.json",
+) -> dict:
+    """Resimulate only the named 2018 games. Does not rewrite a leaky file."""
+    if dest_name == LEAKY_TARGETED:
+        raise RuntimeError(f"refusing to overwrite leaky {dest_name}")
     assert_v5_replay()
     for season in (*FIT_SEASONS, 2018):
         assert_allow(DERIVED / "pbp_model" / f"{season}.parquet")
@@ -377,7 +365,7 @@ def run_targeted(game_ids: tuple[str, ...] = TARGETED_GAMES) -> dict:
     stats = load_stats(schedule)
     stats = stats[stats["season"].le(2018) & stats["season_type"].eq("REG")].copy()
     charts = load_charts()
-    params = json.loads((OUT / "fit_2015_17.json").read_text())
+    params = json.loads(read_pinned_text(FIT_PATH))
     plays = load_pbp((*FIT_SEASONS, 2018))
     plays = plays.merge(schedule[["game_id", "kickoff_et"]], on="game_id", how="left")
     scrim = _scrimmage(plays)
@@ -419,6 +407,7 @@ def run_targeted(game_ids: tuple[str, ...] = TARGETED_GAMES) -> dict:
         )
         fires = 0
         game_gap = 0.0
+        branches: dict[str, list[str]] = {}
         for team, opp, plays_n, passes, late, td, trail in (
             (game.home_team, game.away_team, script["home_plays"], script["home_pass"], script["home_late_runs"], script["home_td"], script["home_trail_db"]),
             (game.away_team, game.home_team, script["away_plays"], script["away_pass"], script["away_late_runs"], script["away_td"], script["away_trail_db"]),
@@ -433,6 +422,7 @@ def run_targeted(game_ids: tuple[str, ...] = TARGETED_GAMES) -> dict:
                 local, rng,
             )
             fires += int(box.get("fallback_fires", 0))
+            branches[canon(team)] = [str(label) for label in box["fallback_branch"]]
             packed = allocate_players(box, roster, local, rng)
             gap = reconciliation_gap(packed)
             if gap > 1e-6:
@@ -459,6 +449,7 @@ def run_targeted(game_ids: tuple[str, ...] = TARGETED_GAMES) -> dict:
         games_out.append({
             "game_id": gid,
             "fallback_fires": fires,
+            "fallback_branch_by_team": branches,
             "reconciliation_max_abs": game_gap,
             "draws": int(params["locked"]["n_sims"]),
             "reconciliation_pass": True,
@@ -471,10 +462,12 @@ def run_targeted(game_ids: tuple[str, ...] = TARGETED_GAMES) -> dict:
         "reconciliation_max_abs": recon_max,
         "reconciliation_all_draws_pass": True,
         "per_stat": _coverage_from_buckets(buckets),
-        "non_gating_supplemental_256": _supplement_run2(buckets),
-        "dev_gate_file": "dev_2018_coverage_run2.json",
+        "dev_gate_file": "dev_2018_coverage_run3.json",
+        "fallback_branch_by_game": {
+            row["game_id"]: row["fallback_branch_by_team"] for row in games_out
+        },
     }
-    dest = OUT / "dev_2018_targeted_2games.json"
+    dest = OUT / dest_name
     dest.write_text(json.dumps(payload, indent=2, sort_keys=True) + "\n")
     return payload
 
