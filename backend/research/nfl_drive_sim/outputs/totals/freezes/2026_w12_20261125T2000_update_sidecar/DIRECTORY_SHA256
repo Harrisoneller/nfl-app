@@ -1,0 +1,2 @@
+method: sha256 of SHA256SUMS bytes; SHA256SUMS is sorted GNU sha256sum lines of the content files and does not list itself or this file
+f8c8368d8fed2bca4fa3b25a23b3cabf5f0eb6486a987209f0d6e4e2367bbfc2

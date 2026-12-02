@@ -1,0 +1,38 @@
+{
+  "cutoff_et": "2026-12-03T20:15:00-05:00",
+  "exclusions": [],
+  "features_sha256": "d9399e8f581f621fd5360fdae393e24dadcac74996f017051351457501effad4",
+  "format_version": "totals-freeze-v1",
+  "freeze_timestamp_utc": "2026-12-02T15:09:27Z",
+  "game_ids": [
+    "2026_13_KC_LA",
+    "2026_13_CIN_CLE",
+    "2026_13_DET_ATL",
+    "2026_13_GB_NO",
+    "2026_13_JAX_CHI",
+    "2026_13_LAC_TB",
+    "2026_13_SF_NYG",
+    "2026_13_WAS_TEN",
+    "2026_13_MIA_DEN",
+    "2026_13_PHI_ARI",
+    "2026_13_BUF_NE",
+    "2026_13_CAR_MIN",
+    "2026_13_HOU_PIT",
+    "2026_13_DAL_SEA"
+  ],
+  "margin_sign": "home_minus_away",
+  "n_sims": 10000,
+  "on_or_after": null,
+  "pins": {
+    "P3_PREREG.md": "bb114c35ab5158a8b19223daf61af2213f783cee40fe6da4f160b697a2bab506",
+    "sim_config.py": "f60cd566e06e87f66d000f8ec8f3afc4bd4e3b8ed91711374c005fe0e3be7ecb"
+  },
+  "publish": "all_or_none",
+  "schedule_sha256": "befda974e8f2270ee42495f27f9f5d3a9596008a23db2db875116ff7847322b5",
+  "score_from": "committed_freeze_files_on_this_branch",
+  "scored": false,
+  "season": 2026,
+  "update": "/tmp/freeze_w13_update",
+  "week": 13,
+  "ypp_on": false
+}
