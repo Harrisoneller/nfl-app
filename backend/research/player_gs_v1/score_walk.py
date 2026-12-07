@@ -244,7 +244,9 @@ def run_score() -> dict:
                 (game.home_team, game.away_team, script["home_plays"], script["home_pass"], script["home_late_runs"], script["home_td"], script["home_trail_db"]),
                 (game.away_team, game.home_team, script["away_plays"], script["away_pass"], script["away_late_runs"], script["away_td"], script["away_trail_db"]),
             ):
-                roster = _roster(roster_index, history, int(season), int(week), team, "REG", cutoff)
+                roster = _roster(
+                    roster_index, history, int(season), int(week), team, "REG", cutoff, kickoff=game.kickoff_et,
+                )
                 if len(roster) == 0 or not roster["position"].eq("QB").any():
                     fail_reason = "no_roster"
                     break

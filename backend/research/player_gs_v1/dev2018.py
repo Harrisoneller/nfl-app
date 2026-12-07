@@ -57,8 +57,27 @@ SCORED = VOLUME + (
 )
 
 
-def _index_roster(charts: pd.DataFrame) -> dict[tuple, list[tuple[str, str, int]]]:
+class RosterIndex:
+    """Weekly charts, and snapshot charts when a week column is absent.
+
+    A weekly key still wins. Snapshot rows are used only when ``week`` is
+    missing or null. The snapshot kept for a game is the latest ``dt``
+    strictly before that game's kickoff. Both instants are nanoseconds from
+    ``kickoff_ns`` / ``cutoff_ns``. ``datetime64[us].astype("int64")`` is
+    microseconds and is not compared with ``Timestamp.value``.
+    """
+
+    def __init__(self, weekly: dict, snapshots: dict):
+        self.weekly = weekly
+        self.snapshots = snapshots
+
+
+def _index_weekly(charts: pd.DataFrame) -> dict[tuple, list[tuple[str, str, int]]]:
+    if charts is None or len(charts) == 0 or "week" not in charts.columns or "club_code" not in charts.columns:
+        return {}
     weekly = charts[charts["week"].notna() & charts["gsis_id"].notna()].copy()
+    if len(weekly) == 0:
+        return {}
     weekly["position"] = weekly["position"].astype(str).str.upper()
     weekly = weekly[weekly["position"].isin(["QB", "RB", "WR", "TE"])]
     weekly["team"] = weekly["club_code"].map(canon)
@@ -79,8 +98,74 @@ def _index_roster(charts: pd.DataFrame) -> dict[tuple, list[tuple[str, str, int]
     return {key: [(pid, pos, depth) for pid, (pos, depth) in players.items()] for key, players in index.items()}
 
 
-def _roster(index, history: History, season, week, team, game_type, cutoff) -> pd.DataFrame:
-    listed = index.get((int(season), int(week), canon(team), str(game_type).upper()), [])
+def _index_snapshots(charts: pd.DataFrame) -> dict[str, list[tuple[int, tuple]]]:
+    """Team to ``(dt_ns, players)`` sorted by nanoseconds. Empty without ``dt``."""
+    if charts is None or len(charts) == 0 or "dt" not in charts.columns or "pos_abb" not in charts.columns:
+        return {}
+    snap = charts
+    if "week" in snap.columns:
+        snap = snap[snap["week"].isna()]
+    if "gsis_id" not in snap.columns or len(snap) == 0:
+        return {}
+    snap = snap[snap["dt"].notna() & snap["gsis_id"].notna()].copy()
+    if len(snap) == 0:
+        return {}
+    snap["position"] = snap["pos_abb"].astype(str).str.upper()
+    snap = snap[snap["position"].isin(["QB", "RB", "WR", "TE"])]
+    team_col = "team" if "team" in snap.columns else "club_code"
+    if team_col not in snap.columns:
+        return {}
+    snap["team"] = snap[team_col].map(canon)
+    snap = snap[snap["team"].ne("")]
+    depth_col = "pos_rank" if "pos_rank" in snap.columns else "depth_team"
+    snap["depth"] = pd.to_numeric(snap[depth_col], errors="coerce").fillna(9) if depth_col in snap.columns else 9
+    snap["gsis_id"] = snap["gsis_id"].astype(str)
+    snap = snap[~snap["gsis_id"].isin(["", "nan", "None", "NaN"])]
+    if len(snap) == 0:
+        return {}
+    snap = snap.reset_index(drop=True)
+    snap["dt_ns"] = kickoff_ns(snap["dt"])
+    snap = snap.sort_values(["dt_ns", "depth", "position", "gsis_id"])
+    snapshots: dict[str, list[tuple[int, tuple]]] = {}
+    for (team, dt_ns), part in snap.groupby(["team", "dt_ns"], sort=False):
+        chosen: dict[str, tuple[str, int]] = {}
+        for row in part.itertuples(index=False):
+            pid = str(row.gsis_id)
+            if pid not in chosen:
+                chosen[pid] = (str(row.position), int(row.depth))
+        players = tuple((pid, pos, depth) for pid, (pos, depth) in chosen.items())
+        snapshots.setdefault(str(team), []).append((int(dt_ns), players))
+    for rows in snapshots.values():
+        rows.sort(key=lambda item: item[0])
+    return snapshots
+
+
+def _index_roster(charts: pd.DataFrame) -> RosterIndex:
+    return RosterIndex(_index_weekly(charts), _index_snapshots(charts))
+
+
+def _listed(index: RosterIndex, season, week, team, game_type, kickoff) -> list[tuple[str, str, int]]:
+    """Weekly chart when that key exists, else the latest snapshot before kickoff."""
+    key = (int(season), int(week), canon(team), str(game_type).upper())
+    weekly = index.weekly.get(key, [])
+    if weekly:
+        return list(weekly)
+    snaps = index.snapshots.get(canon(team), [])
+    if not snaps or kickoff is None:
+        return []
+    kick_ns = cutoff_ns(kickoff)
+    stamps = [item[0] for item in snaps]
+    end = int(np.searchsorted(np.asarray(stamps, dtype=np.int64), np.int64(kick_ns), side="left")) - 1
+    if end < 0:
+        return []
+    stamp, players = snaps[end]
+    if int(stamp) >= int(kick_ns):
+        return []
+    return list(players)
+
+
+def _roster(index, history: History, season, week, team, game_type, cutoff, kickoff=None) -> pd.DataFrame:
+    listed = _listed(index, season, week, team, game_type, kickoff)
     rows = []
     for pid, pos, depth in listed:
         state = history.player_row(pid, cutoff, pos, depth)
@@ -234,7 +319,7 @@ def run(*, coverage_name: str = "dev_2018_coverage_run3.json", refit: bool = Fal
                 (game.home_team, game.away_team, script["home_plays"], script["home_pass"], script["home_late_runs"], script["home_td"], script["home_trail_db"]),
                 (game.away_team, game.home_team, script["away_plays"], script["away_pass"], script["away_late_runs"], script["away_td"], script["away_trail_db"]),
             ):
-                roster = _roster(roster_index, history, 2018, week, team, "REG", cutoff)
+                roster = _roster(roster_index, history, 2018, week, team, "REG", cutoff, kickoff=game.kickoff_et)
                 if len(roster) == 0 or not roster["position"].eq("QB").any() or not roster["position"].isin(["RB", "WR", "TE"]).any():
                     failed = True
                     break
@@ -412,7 +497,7 @@ def run_targeted(
             (game.home_team, game.away_team, script["home_plays"], script["home_pass"], script["home_late_runs"], script["home_td"], script["home_trail_db"]),
             (game.away_team, game.home_team, script["away_plays"], script["away_pass"], script["away_late_runs"], script["away_td"], script["away_trail_db"]),
         ):
-            roster = _roster(roster_index, history, 2018, week, team, "REG", cutoff)
+            roster = _roster(roster_index, history, 2018, week, team, "REG", cutoff, kickoff=game.kickoff_et)
             if len(roster) == 0 or not roster["position"].eq("QB").any() or not roster["position"].isin(["RB", "WR", "TE"]).any():
                 raise RuntimeError(f"{gid} {team} has no skill roster")
             local = dict(params)

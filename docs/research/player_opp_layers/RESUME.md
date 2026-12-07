@@ -1,6 +1,8 @@
 # Resume: player-opp layers
 
-Paused 2026-11-30. Harrison asked to stop for a few days. This file is a handoff, not a preregistration. No model was fit, no sim or walk-forward was run, and no PR was opened.
+Paused 2026-11-30. Harrison asked to stop for a few days. This file is a handoff, not a preregistration. No model was fit, no sim or walk-forward was run.
+
+Status after the 2026-12-07 resume: the snapshot roster reader, three unit tests, and `PLAN.md` are on this branch. On the 4,941 eligible 2025 player-games, `no_roster` is 4,941 before the snapshot fallback and 0 after it. The 1,326 breakdown below is unchanged. No walk-forward was run.
 
 Branch `research/player-opp-layers` starts at `410180f335a7926ab35943395822ee0752ee3b4a` (locked P7, `research/player-gs-v1`). Do not commit onto `research/player-gs-v1`. Do not edit `backend/research/player_gs_v1/P7_PREREG.md` or anything under `backend/research/player_gs_v1/outputs/p7`.
 
