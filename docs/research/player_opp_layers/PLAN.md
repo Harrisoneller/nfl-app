@@ -1,0 +1,17 @@
+# Player opportunity layers
+
+Not a preregistration. A successor study needs a new prereg approved by Harrison. Seasons 2019–25 are already seen, so they are exploratory only. The confirmatory window is the 2027 regular season, or 2026 weeks whose kickoff is after that prereg plus 2027. A lock at the 2026 week-12 freeze leaves only weeks 13–18 of 2026 unseen, which is too small alone. The read cannot close before the 2027 season ends. Using P7's sd(d) and design effect, one season (n ≈ 4,941) has an 80% MDE of about 0.005 standardized CRPS; two seasons about 0.0036. QB rows are roughly a tenth of that, so a QB-only screen is wider.
+
+gs-v1 does not ship. Its 2019–24 mean standardized CRPS was about +0.051 versus stripped opp-v1, and median absolute error was more than 2% worse on every volume cell, with medians sitting low (QB pass yards about −28, WR/RB yards about −10, volume −1 to −3). The base is stripped `player-opp-v1`: frozen volume and quantile coefficients, margin and team points from the no-market `replay_week`. No lines, odds, props, or ADP as inputs, priors, weights, or targets.
+
+Layers sit on that base, QB first (attempts, completions, passing yards), then the same code for RB, WR, and TE. Each layer builds a shifted structural mean and mixes its quantile back toward opp-v1, `q = (1 − w) q_opp + w q_layer`, with `w ≤ 0.25` and a log shift clipped near ±10%. A null residual leaves opp-v1 unchanged.
+
+- Game script. Fixes medians that sit low when the replay expects a pass-heavy or high-total game and the base volume does not move enough. Inputs are the replay margin, team points, and pre-kickoff pass-rate features already on that design. Not a 10,000-draw drive sim.
+- Pace. Fixes volume that ignores how fast both teams play. Inputs are each team's pre-kickoff plays per game. The shift scales opportunity, not efficiency.
+- Opponent defense. Fixes efficiency when a defense has allowed more or less than its baseline. An earlier residual test added nothing out of sample, so the shrink toward opp-v1 is the tightest of the three. Inputs are pre-kickoff yards or EPA allowed by position, market-blind.
+
+Eval, exploratory on 2019–25 and confirmatory only on the unseen window: same eligible player-games; primary standardized CRPS versus stripped opp-v1; ablations of each layer and the stack, Holm within that family. For every position × stat with n ≥ 500, 50% coverage stays in [0.45, 0.55] and 80% in [0.75, 0.85], and the gap to those targets must not get worse than opp-v1. Median bias on volume and yardage must move toward zero and must not go more negative. Median absolute error must not exceed opp-v1. Before any run, a data-completeness preflight dry-runs eligibility and roster resolution for every season. A drop rate above 2%, a 2025 chart that is not resolved from `dt` strictly before kickoff, or a weekly chart with no QB (the Denver 2020 week 13 and Giants 2023 week 11 holes) is VOID. No fit on market targets.
+
+The 1,326 `player_missing` drops are 2019–24 players absent from that week's skill chart (one-week holes, chart lag after a signing, or no chart row that season). The planned fix is a pre-kickoff roster or the last chart strictly before kickoff, never a later week.
+
+P7's full 2019–25 walk-forward was 2.04 CPU-hours, about 3.7 CPU-seconds per game inside the drive sim. These layers do not rerun that sim. A 2019–25 exploratory pass should stay well under one CPU-hour, and the preflight is minutes. That ratio is not a new timing.
