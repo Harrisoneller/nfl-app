@@ -180,6 +180,25 @@ class Settings(BaseSettings):
     # many seconds. The next scores tick grades it again and logs a warning.
     settlement_claim_ttl_seconds: int = 15 * 60
     schedule_news_seconds: int = 300
+
+    # Bounded retention (daily worker job). Deletes run in small committed
+    # batches with per-batch statement/lock timeouts. A window of 0 disables
+    # that policy. Odds, prop, feature and sparky history are never pruned
+    # here (closing-line / CLV / grading data).
+    retention_enabled: bool = True
+    retention_batch_size: int = 1000
+    retention_max_batches_per_policy: int = 200
+    retention_batch_pause_seconds: float = 0.05
+    retention_statement_timeout_ms: int = 10_000
+    retention_lock_timeout_ms: int = 2_000
+    retention_sync_run_days: int = 30
+    retention_sync_run_message_days: int = 3
+    retention_artifact_expired_days: int = 7
+    retention_artifact_max_age_days: int = 0  # non-expiring artifacts: off by default
+    retention_endpoint_slo_days: int = 14
+    retention_experiment_event_days: int = 90
+    retention_news_days: int = 90
+    retention_context_snapshot_days: int = 730  # availability + team-context history
     schedule_odds_seconds: int = 900  # deprecated for odds (cron-driven now); kept for back-compat
     # Heavy derive chain (materialize, elo, profiles, MC, awards) — UTC hours
     derive_cron_hours_utc: str = "6,18"

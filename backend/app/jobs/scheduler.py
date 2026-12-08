@@ -7,6 +7,7 @@ Phase B/C layout:
 - **Derive cron (06:15 + 18:15 UTC):** schedules → materialize nflverse → elo
   → profiles → MC → awards.
 - **H2H cron (03:30 UTC nightly):** prewarm matchups only.
+- **Retention cron (08:10 UTC daily):** bounded prune of unbounded-growth tables.
 - **Live (Sep–Feb):** ESPN scores on an interval.
 
 Set `APP_ROLE=web` on the public Railway service; `APP_ROLE=worker` on a
@@ -14,6 +15,7 @@ second service. See docs/DEPLOY.md.
 """
 from __future__ import annotations
 
+import asyncio
 from datetime import datetime, timedelta, timezone
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
@@ -42,6 +44,7 @@ from ..services import (
     odds_service,
     players_service,
     predictions_service,
+    retention_service,
     scores_service,
     sparky_service,
     sync_run_service,
@@ -278,6 +281,15 @@ async def _job_vacuum_cache() -> None:
     await sync_run_service.run_job("cache_vacuum", _vacuum_cache)
 
 
+async def _retention(db: Session) -> dict:
+    # Sync SQLAlchemy work in small committed batches; keep the event loop free.
+    return await asyncio.to_thread(retention_service.run_retention, db)
+
+
+async def _job_retention() -> None:
+    await sync_run_service.run_job("retention", _retention)
+
+
 async def _job_refresh_scores() -> None:
     await sync_run_service.run_job("scores", _refresh_scores)
 
@@ -443,6 +455,15 @@ def start_scheduler() -> None:
         coalesce=True,
         max_instances=1,
     )
+    if settings.retention_enabled:
+        # Daily, off the derive (06:15/18:15), h2h (03:30) and lifecycle (Mon 07:45) slots.
+        sched.add_job(
+            _job_retention,
+            CronTrigger(hour=8, minute=10, timezone="UTC"),
+            id="retention_daily",
+            coalesce=True,
+            max_instances=1,
+        )
     sched.add_job(
         _job_model_lifecycle,
         CronTrigger(day_of_week="mon", hour=7, minute=45, timezone="UTC"),
