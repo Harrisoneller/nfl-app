@@ -15,7 +15,7 @@ from zoneinfo import ZoneInfo
 
 from sqlalchemy.orm import Session
 
-from ..adapters.data.espn import ESPNScoreboardAdapter
+from ..adapters.data.espn import ESPNBlockedError, ESPNScoreboardAdapter
 from ..adapters.data.nfl_data_py_adapter import NflDataPyAdapter
 from ..config import get_settings
 from ..logging_config import get_logger
@@ -64,6 +64,20 @@ ScorePollMode = Literal["live", "near", "idle"]
 
 def _now() -> datetime:
     return datetime.now(UTC)
+
+
+#: After ESPN refuses the scoreboard (403/429), skip the fast 30s tick for this
+#: long. A refusal is per egress IP and does not clear in seconds; polling
+#: through it only multiplies traffic and error rows. nflverse still lands
+#: finals on the schedule job.
+ESPN_BLOCK_COOLDOWN = timedelta(minutes=15)
+
+_espn_blocked_until: datetime | None = None
+
+
+def espn_cooldown_active(now: datetime | None = None) -> bool:
+    """True while a recent ESPN refusal is still inside its cooldown."""
+    return _espn_blocked_until is not None and (now or _now()) < _espn_blocked_until
 
 
 def _aware(dt: datetime | None) -> datetime | None:
@@ -202,10 +216,20 @@ async def refresh_scoreboard(db: Session, *, force: bool = False) -> int | dict[
                 "games": 0,
             }
     adapter = ESPNScoreboardAdapter()
+    global _espn_blocked_until
     try:
         events = await adapter.fetch_current_scoreboard()
+    except ESPNBlockedError as exc:
+        _espn_blocked_until = _now() + ESPN_BLOCK_COOLDOWN
+        log.warning(
+            "espn_scoreboard_blocked",
+            status=exc.status_code,
+            cooldown_s=int(ESPN_BLOCK_COOLDOWN.total_seconds()),
+        )
+        raise
     finally:
         await adapter.aclose()
+    _espn_blocked_until = None
     # An empty or failed payload must not look like a fresh slate. The
     # exception path never reaches this assignment.
     if not events:

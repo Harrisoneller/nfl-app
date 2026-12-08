@@ -10,7 +10,7 @@ from __future__ import annotations
 from typing import Any
 
 import httpx
-from tenacity import retry, stop_after_attempt, wait_exponential
+from tenacity import retry, retry_if_exception, stop_after_attempt, wait_exponential
 
 from ...config import get_settings
 from ...logging_config import get_logger
@@ -19,15 +19,48 @@ log = get_logger(__name__)
 settings = get_settings()
 
 
+class ESPNBlockedError(RuntimeError):
+    """ESPN refused the request (403/429). Retrying immediately cannot help.
+
+    Since 2026-12-02 ESPN answers 403 to Railway egress IPs for requests that
+    succeed from other networks with identical headers. Hammering a refusal
+    three times per tick only adds traffic, so this is raised without retry.
+    """
+
+    def __init__(self, status_code: int, url: str) -> None:
+        super().__init__(f"ESPN refused {url} with HTTP {status_code}")
+        self.status_code = status_code
+        self.url = url
+
+
+_BLOCK_STATUSES = frozenset({403, 429})
+
+
+def _retryable(exc: BaseException) -> bool:
+    """Transport failures and 5xx are worth another try. A refusal is not."""
+    if isinstance(exc, ESPNBlockedError):
+        return False
+    if isinstance(exc, httpx.HTTPStatusError):
+        return exc.response.status_code >= 500
+    return isinstance(exc, httpx.TransportError)
+
+
 class ESPNScoreboardAdapter:
     def __init__(self, base_url: str | None = None) -> None:
         self.base_url = base_url or settings.espn_base_url
         self.client = httpx.AsyncClient(timeout=10.0)
 
-    @retry(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=8))
+    @retry(
+        stop=stop_after_attempt(3),
+        wait=wait_exponential(min=1, max=8),
+        retry=retry_if_exception(_retryable),
+        reraise=True,
+    )
     async def _get(self, path: str, params: dict | None = None) -> dict:
         url = f"{self.base_url}{path}"
         resp = await self.client.get(url, params=params)
+        if resp.status_code in _BLOCK_STATUSES:
+            raise ESPNBlockedError(resp.status_code, url)
         resp.raise_for_status()
         return resp.json()
 
