@@ -21,6 +21,7 @@ from apscheduler.triggers.cron import CronTrigger
 from apscheduler.triggers.interval import IntervalTrigger
 from sqlalchemy.orm import Session
 
+from ..adapters.data.espn import ESPNBlockedError
 from ..adapters.data.odds_api import (
     UPSTREAM_FAILURE_STATUSES,
     OddsApiAuthError,
@@ -279,7 +280,15 @@ async def _job_vacuum_cache() -> None:
 
 
 async def _job_refresh_scores() -> None:
-    await sync_run_service.run_job("scores", _refresh_scores)
+    if scores_service.espn_cooldown_active():
+        log.debug("scoreboard_refresh_cooldown")
+        return
+    try:
+        await sync_run_service.run_job("scores", _refresh_scores)
+    except ESPNBlockedError:
+        # Already stored as an error run and logged once by refresh_scoreboard.
+        # Swallowed here so APScheduler does not print a traceback every tick.
+        return
 
 
 async def _job_refresh_news() -> None:
@@ -381,6 +390,18 @@ def start_scheduler() -> None:
             IntervalTrigger(seconds=settings.schedule_scores_seconds),
             next_run_time=_soon(8),
             id="scores",
+            coalesce=True,
+            max_instances=1,
+        )
+        # ESPN can refuse this host (403). nflverse posts finals within hours of
+        # the final whistle, so re-read the current season on a slower tick as a
+        # fallback. The release cache TTL is 3h, so the interval sits just past
+        # it; any shorter tick would be served from cache.
+        sched.add_job(
+            _job_sync_schedules_current,
+            IntervalTrigger(hours=3, minutes=1),
+            next_run_time=_soon(60 * 60 * 3),
+            id="schedules_current_live",
             coalesce=True,
             max_instances=1,
         )
