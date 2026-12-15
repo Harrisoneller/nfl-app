@@ -1,0 +1,50 @@
+{
+  "ats_hit_rate": null,
+  "bootstrap_reps": 999,
+  "calibration_vs_close": null,
+  "call": "VOID",
+  "ci90_high": 0.0360280362862773,
+  "ci90_low": 0.0337203394076917,
+  "clv": null,
+  "cpu_seconds": 83.046826999,
+  "drop_rate": 0.24798505068045829,
+  "input_hashes": {
+    "PREREG": "3c6664e7d15aaf658b96b0eaf87f41a36aa0fae3eddc7d939753ee2d387230ee",
+    "eligible_keys": "ccfbb2bee685f3f4e6f3bfb416ed9dd71b195716a63f2c2cc2eb66927c688d23",
+    "hyperparameters": "79a0df469fae4f26d13b46d0f820284a69783ec6e6e4e1f803370af99d948892",
+    "v5_replay": "bee8006b5b3096e7c1bc3ff53afc2cb211b417e2e1b7ca66e47ac442ff9892d3"
+  },
+  "mde": 0.0017382447685619785,
+  "mean_d": 0.03489549667413542,
+  "n_dropped_player_games": 13138,
+  "n_gate_player_games": 52979,
+  "n_scored_player_games": 39841,
+  "n_scored_stat_rows": 138282,
+  "per_season_d": {
+    "2016": 0.03553363817757685,
+    "2017": 0.03546138399431113,
+    "2019": 0.036868738978395155,
+    "2020": 0.0357214071108176,
+    "2021": 0.03509933243481644,
+    "2022": 0.037735705318768076,
+    "2023": 0.0323640476390048,
+    "2024": 0.03269395622860238,
+    "2025": 0.0330075856385536
+  },
+  "scales": {
+    "attempts": 8.070431693032887,
+    "carries": 3.3835484748385993,
+    "completions": 5.556471905371356,
+    "passing_yards": 65.41,
+    "receiving_yards": 23.03,
+    "receptions": 1.68,
+    "rushing_yards": 25.84,
+    "targets": 1.909313647003645
+  },
+  "se_boot": 0.0006980902684987865,
+  "secondary_mae_d": 0.02003739108271614,
+  "seed": 20261115,
+  "source_commit": "ffb424d5f571820eb1c22f0344d6ca755c2528b8",
+  "void": true,
+  "wall_seconds": 83.06584239400001
+}
