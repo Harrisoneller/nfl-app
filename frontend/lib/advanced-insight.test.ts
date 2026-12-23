@@ -53,11 +53,11 @@ const phiHouEdges = {"phases": [{"id": "pass", "label": "Pass", "lanes": [{"id":
 test("PHI/HOU advantages read as plain football sentences", () => {
   const i = buildAdvancedInsight({ teamA: "PHI", teamB: "HOU", profileA: phi, profileB: hou, unitEdges: phiHouEdges });
   assert.deepEqual(i.advantages, [
-    "HOU's defense has a big advantage in passing success rate against PHI's offense: HOU's defense ranks 92nd and PHI's offense ranks 2nd in the league.",
-    "HOU's defense has a big advantage in early-down success rate against PHI's offense: HOU's defense ranks 86th and PHI's offense ranks 5th in the league.",
-    "HOU's defense has a big advantage in explosive-play rate against PHI's offense: HOU's defense ranks 55th and PHI's offense ranks 5th in the league.",
-    "HOU's defense has a big advantage in third-down conversion rate against PHI's offense: HOU's defense ranks 55th and PHI's offense ranks 11th in the league.",
-    "PHI's defense has a big advantage in rushing success rate against HOU's offense: PHI's defense ranks 48th and HOU's offense ranks 5th in the league.",
+    "HOU's defense has a big advantage in passing success rate against PHI's offense: HOU's defense is in the 92nd percentile and PHI's offense is in the 2nd percentile.",
+    "HOU's defense has a big advantage in early-down success rate against PHI's offense: HOU's defense is in the 86th percentile and PHI's offense is in the 5th percentile.",
+    "HOU's defense has a big advantage in explosive-play rate against PHI's offense: HOU's defense is in the 55th percentile and PHI's offense is in the 5th percentile.",
+    "HOU's defense has a big advantage in third-down conversion rate against PHI's offense: HOU's defense is in the 55th percentile and PHI's offense is in the 11th percentile.",
+    "PHI's defense has a big advantage in rushing success rate against HOU's offense: PHI's defense is in the 48th percentile and HOU's offense is in the 5th percentile.",
   ]);
 });
 
@@ -73,8 +73,8 @@ test("an offense advantage names the offense, and a smaller gap says advantage",
     a: { offense: "HOU", defense: "PHI", offense_percentile: 57.8, defense_percentile: 42.2, gap: 15.6, label: "Edge", favored: "offense" },
     b: { offense: "PHI", defense: "HOU", offense_percentile: 50, defense_percentile: 50, gap: 0, label: "Even", favored: "even" } }] }] };
   assert.deepEqual(insightAdvantages(edges), [
-    "HOU's offense has an advantage in third-down conversion rate against PHI's defense: HOU's offense ranks 58th and PHI's defense ranks 42nd in the league.",
-    "Neither side has a clear advantage in third-down conversion rate when PHI has the ball: HOU's defense ranks 50th and PHI's offense ranks 50th in the league.",
+    "HOU's offense has an advantage in third-down conversion rate against PHI's defense: HOU's offense is in the 58th percentile and PHI's defense is in the 42nd percentile.",
+    "Neither side has a clear advantage in third-down conversion rate when PHI has the ball: HOU's defense is in the 50th percentile and PHI's offense is in the 50th percentile.",
   ]);
 });
 

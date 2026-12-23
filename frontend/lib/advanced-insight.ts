@@ -74,17 +74,17 @@ export function insightAdvantages(unitEdges: UnitEdgesLike, max = 5): string[] {
         const metric = metricName(phase.id ?? "", lane.id ?? "", phase.label ?? "", lane.metric_label ?? "");
         const offRank = ordinal(side.offense_percentile);
         const defRank = ordinal(side.defense_percentile);
-        const ranks = defense + "'s defense ranks " + defRank + " and " + offense + "'s offense ranks " + offRank + " in the league.";
+        const pcts = defense + "'s defense is in the " + defRank + " percentile and " + offense + "'s offense is in the " + offRank + " percentile.";
         let text: string;
         if (side.label === "Even" || side.favored === "even") {
-          text = "Neither side has a clear advantage in " + metric + " when " + offense + " has the ball: " + ranks;
+          text = "Neither side has a clear advantage in " + metric + " when " + offense + " has the ball: " + pcts;
         } else if (side.favored === "offense") {
           const degree = side.label === "Big edge" ? "a big advantage" : "an advantage";
           text = offense + "'s offense has " + degree + " in " + metric + " against " + defense + "'s defense: "
-            + offense + "'s offense ranks " + offRank + " and " + defense + "'s defense ranks " + defRank + " in the league.";
+            + offense + "'s offense is in the " + offRank + " percentile and " + defense + "'s defense is in the " + defRank + " percentile.";
         } else {
           const degree = side.label === "Big edge" ? "a big advantage" : "an advantage";
-          text = defense + "'s defense has " + degree + " in " + metric + " against " + offense + "'s offense: " + ranks;
+          text = defense + "'s defense has " + degree + " in " + metric + " against " + offense + "'s offense: " + pcts;
         }
         rows.push({ gap: Math.abs(side.gap), order, text });
       }
