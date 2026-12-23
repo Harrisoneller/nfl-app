@@ -176,6 +176,57 @@ def starters_for_week(sched: pd.DataFrame | None, season: int, week: int) -> dic
     return out
 
 
+async def _depth_chart_starters(
+    sched: pd.DataFrame | None,
+    season: int,
+    week: int,
+    starters: dict[tuple[str, str], tuple[str | None, str | None]],
+) -> tuple[dict[tuple[str, str], tuple[str | None, str | None]], dict[tuple[str, str, str], str]]:
+    """Prefer a fresh depth-chart QB1 when the schedule QB is out (upcoming games only).
+
+    Returns (starters, {(home, away, side): depth-chart QB name}) for the
+    overrides, so the displayed name follows the QB actually priced.
+    Best-effort: any failure returns the schedule starters unchanged.
+    """
+    names: dict[tuple[str, str, str], str] = {}
+    try:
+        from . import qb_starter_depth as qsd
+
+        if sched is None or len(sched) == 0:
+            return starters, names
+        wk = sched[(sched["season"] == season) & (sched["week"] == week)]
+        if wk.empty or ("home_score" in wk.columns and wk["home_score"].notna().all()):
+            return starters, names
+        depth = await _cached_frame("depth_charts", season)
+        injuries = await _cached_frame("injuries", season)
+        resolved, changes = qsd.resolve_starters(
+            sched, season, week, depth, injuries, team_map=canonical_team)
+        if changes:
+            log.info("v5_depth_chart_qb_override", season=season, week=week, changes=changes)
+            starters.update(resolved)
+            for c in changes:
+                if c.get("depth_chart_qb_name"):
+                    names[(c["home"], c["away"], c["side"])] = c["depth_chart_qb_name"]
+        return starters, names
+    except Exception as e:  # noqa: BLE001
+        log.warning("v5_depth_chart_qb_failed", season=season, week=week, error=str(e)[:200])
+        return starters, names
+
+
+_frame_cache: dict[tuple[str, int], tuple[float, pd.DataFrame | None]] = {}
+_FRAME_TTL_S = 30 * 60
+
+
+async def _cached_frame(kind: str, season: int) -> pd.DataFrame | None:
+    key = (kind, int(season))
+    hit = _frame_cache.get(key)
+    if hit and time.monotonic() - hit[0] < _FRAME_TTL_S:
+        return hit[1]
+    df = await (_nfl.depth_charts_df(season) if kind == "depth_charts" else _nfl.injuries_df(season))
+    _frame_cache[key] = (time.monotonic(), df)
+    return df
+
+
 def neutral_games(sched: pd.DataFrame | None, season: int) -> set[tuple[int, str, str]]:
     if sched is None or "location" not in sched.columns:
         return set()
@@ -190,6 +241,7 @@ async def slate_predictions(season: int, week: int) -> dict[tuple[str, str], dic
         return {}
     sched = await schedules()
     starters = starters_for_week(sched, season, week)
+    starters, qb_names = await _depth_chart_starters(sched, season, week, starters)
     neutral = neutral_games(sched, season)
     out: dict[tuple[str, str], dict[str, Any]] = {}
     if sched is None:
@@ -205,6 +257,10 @@ async def slate_predictions(season: int, week: int) -> dict[tuple[str, str], dic
         pred["away_qb_id"] = aq or wm.qb.last_qb.get(a)
         pred["home_qb_name"] = getattr(g, "home_qb_name", None) if hq else None
         pred["away_qb_name"] = getattr(g, "away_qb_name", None) if aq else None
+        for side in ("home", "away"):
+            override = qb_names.get((h, a, side))
+            if override:
+                pred[f"{side}_qb_name"] = override
         out[(h, a)] = pred
     return out
 
