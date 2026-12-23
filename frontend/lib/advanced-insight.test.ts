@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
 
-import { buildAdvancedInsight } from "./advanced-insight.ts";
+import { buildAdvancedInsight, insightAdvantages } from "./advanced-insight.ts";
 
 const metric = (value: number, percentile = 50) => ({ value, percentile });
 const phi = { metrics: {
@@ -48,10 +48,39 @@ test("missing profile metrics stay null instead of invented", () => {
   assert.deepEqual(i.advantages, []);
 });
 
-test("advantages reuse matchup notes, capped at five", () => {
-  const notes = ["1", "2", "3", "4", "5", "6"];
-  const i = buildAdvancedInsight({ teamA: "PHI", teamB: "HOU", profileA: phi, profileB: hou, matchupNotes: notes });
-  assert.deepEqual(i.advantages, ["1", "2", "3", "4", "5"]);
+const phiHouEdges = {"phases": [{"id": "pass", "label": "Pass", "lanes": [{"id": "epa", "metric_label": "EPA / play", "a": {"offense": "PHI", "defense": "HOU", "offense_percentile": 23.4, "defense_percentile": 51.6, "gap": -28.2, "label": "Big edge", "favored": "defense"}, "b": {"offense": "HOU", "defense": "PHI", "offense_percentile": 57.8, "defense_percentile": 35.9, "gap": 21.9, "label": "Even", "favored": "even"}}, {"id": "success", "metric_label": "Success rate", "a": {"offense": "PHI", "defense": "HOU", "offense_percentile": 1.6, "defense_percentile": 92.2, "gap": -90.6, "label": "Big edge", "favored": "defense"}, "b": {"offense": "HOU", "defense": "PHI", "offense_percentile": 54.7, "defense_percentile": 51.6, "gap": 3.1, "label": "Even", "favored": "even"}}]}, {"id": "rush", "label": "Rush", "lanes": [{"id": "epa", "metric_label": "EPA / play", "a": {"offense": "PHI", "defense": "HOU", "offense_percentile": 20.3, "defense_percentile": 39.1, "gap": -18.8, "label": "Edge", "favored": "defense"}, "b": {"offense": "HOU", "defense": "PHI", "offense_percentile": 1.6, "defense_percentile": 35.9, "gap": -34.3, "label": "Big edge", "favored": "defense"}}, {"id": "success", "metric_label": "Success rate", "a": {"offense": "PHI", "defense": "HOU", "offense_percentile": 7.8, "defense_percentile": 42.2, "gap": -34.4, "label": "Big edge", "favored": "defense"}, "b": {"offense": "HOU", "defense": "PHI", "offense_percentile": 4.7, "defense_percentile": 48.4, "gap": -43.7, "label": "Big edge", "favored": "defense"}}]}, {"id": "early", "label": "Early downs", "lanes": [{"id": "epa", "metric_label": "EPA / play", "a": {"offense": "PHI", "defense": "HOU", "offense_percentile": 7.8, "defense_percentile": 45.3, "gap": -37.5, "label": "Big edge", "favored": "defense"}, "b": {"offense": "HOU", "defense": "PHI", "offense_percentile": 57.8, "defense_percentile": 70.3, "gap": -12.5, "label": "Even", "favored": "even"}}, {"id": "success", "metric_label": "Success rate", "a": {"offense": "PHI", "defense": "HOU", "offense_percentile": 4.7, "defense_percentile": 85.9, "gap": -81.2, "label": "Big edge", "favored": "defense"}, "b": {"offense": "HOU", "defense": "PHI", "offense_percentile": 29.7, "defense_percentile": 60.9, "gap": -31.2, "label": "Big edge", "favored": "defense"}}]}, {"id": "late", "label": "3rd down", "lanes": [{"id": "conv", "metric_label": "3rd-down conv %", "a": {"offense": "PHI", "defense": "HOU", "offense_percentile": 10.9, "defense_percentile": 54.7, "gap": -43.8, "label": "Big edge", "favored": "defense"}, "b": {"offense": "HOU", "defense": "PHI", "offense_percentile": 57.8, "defense_percentile": 42.2, "gap": 15.6, "label": "Edge", "favored": "offense"}}]}, {"id": "redzone", "label": "Red zone", "lanes": [{"id": "td", "metric_label": "TD rate per trip", "a": {"offense": "PHI", "defense": "HOU", "offense_percentile": 60.9, "defense_percentile": 75.0, "gap": -14.1, "label": "Edge", "favored": "defense"}, "b": {"offense": "HOU", "defense": "PHI", "offense_percentile": 23.4, "defense_percentile": 57.8, "gap": -34.4, "label": "Big edge", "favored": "defense"}}]}, {"id": "explosive", "label": "Explosives", "lanes": [{"id": "rate", "metric_label": "Explosive rate", "a": {"offense": "PHI", "defense": "HOU", "offense_percentile": 4.7, "defense_percentile": 54.7, "gap": -50.0, "label": "Big edge", "favored": "defense"}, "b": {"offense": "HOU", "defense": "PHI", "offense_percentile": 48.4, "defense_percentile": 39.1, "gap": 9.3, "label": "Even", "favored": "even"}}]}]};
+
+test("PHI/HOU advantages read as plain football sentences", () => {
+  const i = buildAdvancedInsight({ teamA: "PHI", teamB: "HOU", profileA: phi, profileB: hou, unitEdges: phiHouEdges });
+  assert.deepEqual(i.advantages, [
+    "HOU's defense has a big advantage in passing success rate against PHI's offense: HOU's defense ranks 92nd and PHI's offense ranks 2nd in the league.",
+    "HOU's defense has a big advantage in early-down success rate against PHI's offense: HOU's defense ranks 86th and PHI's offense ranks 5th in the league.",
+    "HOU's defense has a big advantage in explosive-play rate against PHI's offense: HOU's defense ranks 55th and PHI's offense ranks 5th in the league.",
+    "HOU's defense has a big advantage in third-down conversion rate against PHI's offense: HOU's defense ranks 55th and PHI's offense ranks 11th in the league.",
+    "PHI's defense has a big advantage in rushing success rate against HOU's offense: PHI's defense ranks 48th and HOU's offense ranks 5th in the league.",
+  ]);
+});
+
+test("cleaned advantages avoid edge wording and duplicated labels", () => {
+  const text = insightAdvantages(phiHouEdges, 50).join(" ");
+  assert.doesNotMatch(text, /edge/i);
+  assert.doesNotMatch(text, /Pass Success|Early downs|Explosives Explosive|3rd-down conv|Rush Success/);
+  assert.match(text, /third-down conversion rate/);
+});
+
+test("an offense advantage names the offense, and a smaller gap says advantage", () => {
+  const edges = { phases: [{ id: "late", label: "3rd down", lanes: [{ id: "conv", metric_label: "3rd-down conv %",
+    a: { offense: "HOU", defense: "PHI", offense_percentile: 57.8, defense_percentile: 42.2, gap: 15.6, label: "Edge", favored: "offense" },
+    b: { offense: "PHI", defense: "HOU", offense_percentile: 50, defense_percentile: 50, gap: 0, label: "Even", favored: "even" } }] }] };
+  assert.deepEqual(insightAdvantages(edges), [
+    "HOU's offense has an advantage in third-down conversion rate against PHI's defense: HOU's offense ranks 58th and PHI's defense ranks 42nd in the league.",
+    "Neither side has a clear advantage in third-down conversion rate when PHI has the ball: HOU's defense ranks 50th and PHI's offense ranks 50th in the league.",
+  ]);
+});
+
+test("no unit edges means no advantages", () => {
+  const i = buildAdvancedInsight({ teamA: "PHI", teamB: "HOU", profileA: phi, profileB: hou });
+  assert.deepEqual(i.advantages, []);
 });
 
 test("insight reads no betting-line fields", () => {

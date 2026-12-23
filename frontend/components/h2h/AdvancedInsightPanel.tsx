@@ -3,7 +3,7 @@ import type { AdvancedInsight } from "@/lib/advanced-insight";
 const f1 = (v: number | null) => (v == null ? "—" : v.toFixed(1));
 const f3 = (v: number | null) => (v == null ? "—" : (v > 0 ? "+" : "") + v.toFixed(3));
 const fp = (v: number | null) => (v == null ? "—" : (v * 100).toFixed(1) + "%");
-const pts = (v: number | null) => (v == null ? "—" : (v > 0 ? "+" : "") + v.toFixed(1) + " pts");
+const pts = (v: number | null) => (v == null ? "—" : (v > 0 ? "+" : "") + v.toFixed(1) + " pp");
 function ord(v: number | null): string {
   if (v == null) return "";
   const n = Math.round(v);

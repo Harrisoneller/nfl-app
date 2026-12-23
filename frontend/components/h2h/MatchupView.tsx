@@ -159,7 +159,7 @@ export function MatchupView({
           profileA: data.profile?.a,
           profileB: data.profile?.b,
           projection: view.projection,
-          matchupNotes: view.matchup_notes,
+          unitEdges: view.unit_edges,
         })}
         colorA={colorA}
         colorB={colorB}

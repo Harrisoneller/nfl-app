@@ -3,6 +3,102 @@
 // edges, matchup notes, the headline projection). No betting line is read, and
 // Display only: no probabilities against a betting line.
 
+// Same rounding and suffix as ordinal() in h2h-edges, copied so this module
+// loads both in the Next build and in the node test runner.
+function ordinal(percentile: number): string {
+  const clamped = Math.max(0, Math.min(100, percentile));
+  const floor = Math.floor(clamped);
+  const frac = clamped - floor;
+  let n = floor;
+  if (frac > 0.5 || (frac === 0.5 && floor % 2 === 1)) n = floor + 1;
+  const m = n % 100;
+  const suffix = m >= 10 && m <= 20 ? "th" : ({ 1: "st", 2: "nd", 3: "rd" } as Record<number, string>)[n % 10] ?? "th";
+  return String(n) + suffix;
+}
+
+
+type UnitSide = {
+  offense?: string | null;
+  defense?: string | null;
+  offense_percentile?: number | null;
+  defense_percentile?: number | null;
+  gap?: number | null;
+  label?: string | null;
+  favored?: string | null;
+} | null | undefined;
+export type UnitEdgesLike = {
+  phases?: Array<{
+    id?: string | null;
+    label?: string | null;
+    lanes?: Array<{ id?: string | null; metric_label?: string | null; a?: UnitSide; b?: UnitSide }> | null;
+  }> | null;
+} | null | undefined;
+
+const METRIC_NAMES: Record<string, string> = {
+  "pass:epa": "passing EPA per play",
+  "pass:success": "passing success rate",
+  "rush:epa": "rushing EPA per play",
+  "rush:success": "rushing success rate",
+  "early:epa": "early-down EPA per play",
+  "early:success": "early-down success rate",
+  "late:conv": "third-down conversion rate",
+  "redzone:td": "red-zone touchdown rate",
+  "explosive:rate": "explosive-play rate",
+};
+
+function metricName(phaseId: string, laneId: string, phaseLabel: string, metricLabel: string): string {
+  const known = METRIC_NAMES[phaseId + ":" + laneId];
+  if (known) return known;
+  // Unknown pair: join the labels, dropping a phase word the metric already repeats.
+  const metric = metricLabel.trim();
+  const phase = phaseLabel.trim();
+  const text = phase && !metric.toLowerCase().includes(phase.toLowerCase().replace(/s$/, "")) ? phase + " " + metric : metric;
+  return text.toLowerCase();
+}
+
+/** Plain-football advantage sentences for the insight panel only.
+ * Same comparisons, gaps, and ordering as the matchup notes: largest absolute
+ * percentile gap first, at most five, one sentence per comparison. */
+export function insightAdvantages(unitEdges: UnitEdgesLike, max = 5): string[] {
+  const rows: Array<{ gap: number; order: number; text: string }> = [];
+  let order = 0;
+  for (const phase of unitEdges?.phases ?? []) {
+    for (const lane of phase.lanes ?? []) {
+      for (const side of [lane.a, lane.b]) {
+        order += 1;
+        if (!side || typeof side.gap !== "number" || !side.label) continue;
+        const offense = side.offense ?? "";
+        const defense = side.defense ?? "";
+        if (!offense || !defense) continue;
+        if (typeof side.offense_percentile !== "number" || typeof side.defense_percentile !== "number") continue;
+        const metric = metricName(phase.id ?? "", lane.id ?? "", phase.label ?? "", lane.metric_label ?? "");
+        const offRank = ordinal(side.offense_percentile);
+        const defRank = ordinal(side.defense_percentile);
+        const ranks = defense + "'s defense ranks " + defRank + " and " + offense + "'s offense ranks " + offRank + " in the league.";
+        let text: string;
+        if (side.label === "Even" || side.favored === "even") {
+          text = "Neither side has a clear advantage in " + metric + " when " + offense + " has the ball: " + ranks;
+        } else if (side.favored === "offense") {
+          const degree = side.label === "Big edge" ? "a big advantage" : "an advantage";
+          text = offense + "'s offense has " + degree + " in " + metric + " against " + defense + "'s defense: "
+            + offense + "'s offense ranks " + offRank + " and " + defense + "'s defense ranks " + defRank + " in the league.";
+        } else {
+          const degree = side.label === "Big edge" ? "a big advantage" : "an advantage";
+          text = defense + "'s defense has " + degree + " in " + metric + " against " + offense + "'s offense: " + ranks;
+        }
+        rows.push({ gap: Math.abs(side.gap), order, text });
+      }
+    }
+  }
+  rows.sort((x, y) => (y.gap - x.gap) || (x.order - y.order));
+  const out: string[] = [];
+  for (const row of rows) {
+    if (!out.includes(row.text)) out.push(row.text);
+    if (out.length >= max) break;
+  }
+  return out;
+}
+
 type Metric = { value?: number | null; percentile?: number | null } | undefined;
 type Profile = { metrics?: Record<string, Metric> } | null | undefined;
 
@@ -92,7 +188,7 @@ export function buildAdvancedInsight(input: {
     away_team?: string | null;
     expected_margin?: number | null;
   } | null;
-  matchupNotes?: string[] | null;
+  unitEdges?: UnitEdgesLike;
 }): AdvancedInsight {
   const proj = input.projection ?? null;
   const homeMargin = typeof proj?.expected_margin === "number" ? proj.expected_margin : null;
@@ -117,7 +213,7 @@ export function buildAdvancedInsight(input: {
       b_sec_per_play: b.sec_per_play,
     },
     teams: [a, b],
-    advantages: (input.matchupNotes ?? []).slice(0, 5),
+    advantages: insightAdvantages(input.unitEdges),
     notes: [
       "Expected plays per team is the average of the two offenses' plays per game this season.",
       "Pass split is each offense's neutral pass rate (1st down, win probability 20-80%, quarters 1-3).",
