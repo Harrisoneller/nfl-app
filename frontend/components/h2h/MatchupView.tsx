@@ -5,6 +5,8 @@ import Link from "next/link";
 import dynamic from "next/dynamic";
 import { H2HMatchup, Team } from "@/lib/api";
 import { TeamLogo } from "@/components/TeamLogo";
+import { AdvancedInsightPanel } from "@/components/h2h/AdvancedInsightPanel";
+import { buildAdvancedInsight } from "@/lib/advanced-insight";
 import { EloBadge } from "@/components/predictions/EloBadge";
 import { WinProbBar } from "@/components/predictions/WinProbBar";
 import { TrendSeries } from "@/components/charts/MultiTrendLine";
@@ -149,6 +151,19 @@ export function MatchupView({
       </section>
 
       <ProjectionStrip view={view} colorA={colorA} colorB={colorB} />
+
+      <AdvancedInsightPanel
+        insight={buildAdvancedInsight({
+          teamA: data.team_a,
+          teamB: data.team_b,
+          profileA: data.profile?.a,
+          profileB: data.profile?.b,
+          projection: view.projection,
+          matchupNotes: view.matchup_notes,
+        })}
+        colorA={colorA}
+        colorB={colorB}
+      />
 
       <details
         className="panel p-4 md:p-5"
