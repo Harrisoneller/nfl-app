@@ -172,9 +172,14 @@ def _snap_shares(snaps: pd.DataFrame | None, recent_weeks: int = 5) -> dict[str,
         cutoff = weeks.max() - recent_weeks + 1 if np.isfinite(weeks.max()) else None
         if cutoff is not None:
             df = df[weeks >= cutoff]
-    pct_col = next((c for c in ("offense_pct", "defense_pct", "pct") if c in df.columns), None)
+    # nflverse snap counts carry BOTH offense_pct and defense_pct. Taking the
+    # first available column picked offense_pct for everyone, and a defender's
+    # offense_pct is 0, so every defender got snap share 0 and a value of 0 —
+    # defenders who missed practice were silently never priced. A player's snap
+    # share is the larger of his offensive and defensive shares.
+    pct_cols = [c for c in ("offense_pct", "defense_pct", "pct") if c in df.columns]
     name_col = next((c for c in ("player", "player_name", "full_name") if c in df.columns), None)
-    if pct_col is None or name_col is None:
+    if not pct_cols or name_col is None:
         return {}
     out: dict[str, list[float]] = {}
     for _, r in df.iterrows():
@@ -183,9 +188,11 @@ def _snap_shares(snaps: pd.DataFrame | None, recent_weeks: int = 5) -> dict[str,
             continue
         # nflverse reports these as fractions in some seasons and percents in
         # others; normalize rather than trusting either.
-        v = _finite(r.get(pct_col), np.nan)
-        if not np.isfinite(v):
+        vals = [_finite(r.get(c), np.nan) for c in pct_cols]
+        vals = [x for x in vals if np.isfinite(x)]
+        if not vals:
             continue
+        v = max(vals)
         if v > 1.5:
             v /= 100.0
         out.setdefault(key, []).append(min(max(v, 0.0), 1.0))
